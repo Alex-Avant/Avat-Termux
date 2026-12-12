@@ -1,0 +1,20 @@
+{
+  "group": "dev",
+  "description": "Entorno base de desarrollo web y terminal moderna en Termux",
+  "pkg": [
+    { "name": "zsh", "desc": "Shell interactiva moderna" },
+    { "name": "git", "desc": "Control de versiones" },
+    { "name": "gh", "desc": "GitHub CLI oficial" },
+    { "name": "neovim", "desc": "Editor extensible en terminal" },
+    { "name": "tmux", "desc": "Multiplexor de sesiones persistentes" },
+    { "name": "ripgrep", "desc": "Búsqueda ultrarrápida en código (rg)" },
+    { "name": "fd", "desc": "Alternativa rápida a find" },
+    { "name": "fzf", "desc": "Buscador difuso interactivo" },
+    { "name": "nodejs-lts", "desc": "Runtime Node.js LTS" },
+    { "name": "openssh", "desc": "Claves y conexiones SSH" }
+  ],
+  "npm_global": [
+    { "name": "pnpm", "desc": "Gestor de paquetes rápido y ligero en disco" }
+  ]
+}
+

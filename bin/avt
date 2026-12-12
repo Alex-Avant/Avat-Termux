@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SOURCE_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+AVT_ROOT="$(cd "$(dirname "$SOURCE_PATH")/.." && pwd)"
+
+# shellcheck source=../core/runtime.sh
+source "${AVT_ROOT}/core/runtime.sh"
+# shellcheck source=../core/secrets.sh
+source "${AVT_ROOT}/core/secrets.sh"
+# shellcheck source=../core/glibc.sh
+source "${AVT_ROOT}/core/glibc.sh"
+
+# Helper interactivo para elegir elementos de un array en manifiesto JSON
+avt_select_items() {
+  local manifest="$1"
+  local jq_field="$2"
+  local label="$3"
+  local -a entries=()
+
+  mapfile -t entries < <(jq -r ".${jq_field}[]? | \"\(.name) — \(.desc)\"" "$manifest")
+  (( ${#entries[@]} == 0 )) && return 0
+
+  if avt_has gum; then
+    avt_info "${label} (Espacio para marcar, Enter para confirmar):" >&2
+    printf '%s\n' "${entries[@]}" | gum choose --no-limit | awk '{print $1}' || true
+  else
+    jq -r ".${jq_field}[]?.name" "$manifest"
+  fi
+}
+
+cmd_install() {
+  local group="${1:-dev}"
+  local manifest="${AVT_ROOT}/registry/${group}.json"
+
+  if [[ ! -f "$manifest" ]]; then
+    avt_err "No existe el manifiesto: registry/${group}.json"
+    exit 1
+  fi
+
+  local desc
+  desc="$(jq -r '.description // ""' "$manifest")"
+  avt_info "Grupo [${group}]: ${desc}"
+
+  # 1. Preparar glibc si el manifiesto lo requiere
+  if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]]; then
+    avt_glibc_ensure
+  fi
+
+  # 2. Paquetes nativos pkg
+  local -a selected_pkg=()
+  mapfile -t selected_pkg < <(avt_select_items "$manifest" "pkg" "Paquetes pkg de [${group}]")
+  if (( ${#selected_pkg[@]} > 0 )); then
+    avt_info "Instalando vía pkg: ${selected_pkg[*]}"
+    pkg update -y
+    pkg install -y "${selected_pkg[@]}"
+  fi
+
+  # 3. Paquetes de Termux User Repository (tur-repo)
+  local -a selected_tur=()
+  mapfile -t selected_tur < <(avt_select_items "$manifest" "tur_pkg" "Paquetes TUR de [${group}]")
+  if (( ${#selected_tur[@]} > 0 )); then
+    if ! dpkg -s tur-repo >/dev/null 2>&1; then
+      avt_info "Habilitando tur-repo..."
+      pkg install -y tur-repo
+    fi
+    pkg update -y
+    pkg install -y "${selected_tur[@]}"
+  fi
+
+  # 4. Paquetes globales npm
+  local -a selected_npm=()
+  mapfile -t selected_npm < <(avt_select_items "$manifest" "npm_global" "Herramientas Node/npm de [${group}]")
+  if (( ${#selected_npm[@]} > 0 )); then
+    if ! avt_has npm; then
+      avt_err "Node.js/npm no está instalado. Ejecuta primero: avt install dev"
+      exit 1
+    fi
+    avt_info "Instalando vía npm -g: ${selected_npm[*]}"
+    npm install -g "${selected_npm[@]}"
+  fi
+
+  # Optimizar heap de Node automáticamente si Node está disponible
+  if avt_has node; then
+    local heap_mb
+    heap_mb="$(avt_calc_node_ram_mb)"
+    avt_env_inject "runtime" "export NODE_OPTIONS=\"--max-old-space-size=${heap_mb}\""
+  fi
+
+  avt_ok "Instalación del grupo '${group}' finalizada."
+}
+
+cmd_secrets() {
+  local action="${1:-menu}"
+  shift || true
+
+  case "$action" in
+    set)  avt_secrets_set "$@" ;;
+    list) avt_secrets_list ;;
+    menu)
+      if avt_has gum; then
+        local choice
+        choice="$(gum choose "set  — Agregar o actualizar API key" "list — Ver claves guardadas (enmascaradas)" "volver")"
+        case "$choice" in
+          set*)  avt_secrets_set ;;
+          list*) avt_secrets_list ;;
+          *)     return 0 ;;
+        esac
+      else
+        avt_secrets_list
+      fi
+      ;;
+    *)
+      avt_err "Uso: avt secrets [set|list]"
+      exit 1
+      ;;
+  esac
+}
+
+cmd_doctor() {
+  avt_doctor
+  local glibc_mode
+  glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
+  printf '  Modo glibc   : %s\n' "$glibc_mode"
+  [[ -f "$AVT_SECRETS_FILE" ]] && avt_ok "Bóveda de secretos activa (chmod 600)" || avt_warn "Sin API keys configuradas (usa: avt secrets)"
+}
+
+cmd_tui() {
+  if ! avt_has gum; then
+    cmd_help
+    exit 0
+  fi
+
+  gum style --border rounded --padding "0 2" --border-foreground 39 \
+    "AVANT TERMUX (avt) v${AVT_VERSION}" \
+    "Workspace modular de desarrollo móvil"
+
+  local action
+  action="$(gum choose \
+    "install dev  — Instalar stack base (Node, Neovim, gh, Zsh)" \
+    "install ai   — Instalar agentes IA + soporte glibc/proot" \
+    "secrets      — Gestionar API keys de forma segura" \
+    "doctor       — Diagnosticar Termux, RAM y runtime" \
+    "salir")"
+
+  case "$action" in
+    "install dev"*) cmd_install "dev" ;;
+    "install ai"*)  cmd_install "ai" ;;
+    secrets*)       cmd_secrets ;;
+    doctor*)        cmd_doctor ;;
+    *)              exit 0 ;;
+  esac
+}
+
+cmd_help() {
+  cat <<EOF
+Avant Termux (avt) v${AVT_VERSION}
+
+Uso:
+  avt                    Abre el menú interactivo táctil
+  avt install dev|ai     Instala herramientas desde registry/*.json
+  avt secrets [set|list] Gestiona API keys con permisos chmod 600
+  avt doctor             Audita Termux, RAM, glibc y herramientas
+  avt version            Muestra la versión instalada
+EOF
+}
+
+main() {
+  local subcmd="${1:-}"
+  shift || true
+
+  case "$subcmd" in
+    "")       cmd_tui ;;
+    install)  cmd_install "$@" ;;
+    secrets)  cmd_secrets "$@" ;;
+    doctor)   cmd_doctor ;;
+    version|-v|--version) printf 'avt v%s\n' "$AVT_VERSION" ;;
+    help|-h|--help) cmd_help ;;
+    *)
+      avt_err "Subcomando desconocido: ${subcmd}"
+      cmd_help
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"
+
