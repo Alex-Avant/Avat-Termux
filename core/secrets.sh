@@ -15,8 +15,13 @@ avt_secrets_init() {
 }
 
 avt_secrets_set() {
+  if (( $# > 1 )); then
+    avt_err "Por seguridad, no pases el valor como argumento. Usa: avt secrets set [NOMBRE] y escribe el valor cuando se solicite."
+    return 2
+  fi
+
   local key_name="${1:-}"
-  local key_val="${2:-}"
+  local key_val=""
 
   avt_secrets_init
 
@@ -43,11 +48,15 @@ avt_secrets_set() {
   fi
 
   if [[ -z "$key_val" ]]; then
-    if avt_has gum; then
+    if [[ ! -t 0 ]]; then
+      IFS= read -r key_val || true
+    elif avt_has gum; then
       key_val="$(gum input --password --placeholder "Pega el valor de ${key_name}")"
+    elif avt_has_tty; then
+      IFS= read -r -s -p "Valor para ${key_name}: " key_val </dev/tty
+      printf '\n' >/dev/tty
     else
-      read -rsp "Valor para ${key_name}: " key_val
-      printf '\n'
+      IFS= read -r key_val || true
     fi
   fi
 
@@ -59,10 +68,11 @@ avt_secrets_set() {
   # Escapar comillas simples de forma segura para Bash/Zsh
   local escaped_val="${key_val//\'/\'\\\'\'}"
   local tmp_file
-  tmp_file="$(umask 077 && mktemp)"
+  tmp_file="$(umask 077 && mktemp "${AVT_SECRETS_FILE}.XXXXXX")"
 
   grep -vE "^export ${key_name}=" "$AVT_SECRETS_FILE" > "$tmp_file" || true
   printf "export %s='%s'\n" "$key_name" "$escaped_val" >> "$tmp_file"
+  chmod 600 "$tmp_file"
   mv "$tmp_file" "$AVT_SECRETS_FILE"
   chmod 600 "$AVT_SECRETS_FILE"
 
@@ -81,13 +91,6 @@ avt_secrets_list() {
   while IFS= read -r line; do
     [[ "$line" =~ ^export\ ([A-Z0-9_]+)=\'(.*)\'$ ]] || continue
     local k="${BASH_REMATCH[1]}"
-    local v="${BASH_REMATCH[2]}"
-    local len="${#v}"
-    if (( len > 8 )); then
-      printf '  %-22s %s...%s\n' "$k" "${v:0:4}" "${v: -4}"
-    else
-      printf '  %-22s ****\n' "$k"
-    fi
+    printf '  %-22s ****\n' "$k"
   done < "$AVT_SECRETS_FILE"
 }
-

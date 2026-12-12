@@ -56,27 +56,3 @@ avt_glibc_detect_mode() {
   avt_config_set "glibc_mode" "$mode"
 }
 
-# Crea un ejecutable wrapper en $PREFIX/bin para cualquier binario ELF externo
-avt_wrap_glibc_bin() {
-  local bin_name="$1"
-  local target_elf="$2"
-  local mode
-  mode="$(avt_config_get "glibc_mode" "native")"
-  local shim="${AVT_PREFIX}/bin/${bin_name}"
-
-  if [[ "$mode" == "native" ]]; then
-    cat > "$shim" <<EOF
-#!/usr/bin/env bash
-exec grun "${target_elf}" "\$@"
-EOF
-  else
-    cat > "$shim" <<EOF
-#!/usr/bin/env bash
-exec proot -b /system:/system grun "${target_elf}" "\$@"
-EOF
-  fi
-
-  chmod +x "$shim"
-  avt_ok "Wrapper '${bin_name}' creado en modo [${mode}]."
-}
-

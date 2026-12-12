@@ -10,55 +10,116 @@ source "${AVT_ROOT}/core/runtime.sh"
 source "${AVT_ROOT}/core/secrets.sh"
 # shellcheck source=../core/glibc.sh
 source "${AVT_ROOT}/core/glibc.sh"
+# shellcheck source=../core/init.sh
+source "${AVT_ROOT}/core/init.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
   local manifest="$1"
   local jq_field="$2"
   local label="$3"
+  local assume_yes="${4:-false}"
   local -a entries=()
 
   mapfile -t entries < <(jq -r ".${jq_field}[]? | \"\(.name) — \(.desc)\"" "$manifest")
   (( ${#entries[@]} == 0 )) && return 0
 
-  if avt_has gum; then
+  if [[ "$assume_yes" == "true" ]]; then
+    jq -r ".${jq_field}[]?.name" "$manifest"
+  elif avt_has gum && avt_has_tty; then
     avt_info "${label} (Espacio para marcar, Enter para confirmar):" >&2
     printf '%s\n' "${entries[@]}" | gum choose --no-limit | awk '{print $1}' || true
   else
-    jq -r ".${jq_field}[]?.name" "$manifest"
+    if ! avt_has_tty; then
+      avt_err "No hay selección interactiva disponible para [${label}]. Usa --yes para instalar todo explícitamente."
+      return 1
+    fi
+
+    local entry name answer
+    for entry in "${entries[@]}"; do
+      name="${entry%% *}"
+      if IFS= read -r -p "¿Instalar ${entry}? [y/N] " answer </dev/tty && [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        printf '%s\n' "$name"
+      fi
+    done
   fi
 }
 
 cmd_install() {
-  local group="${1:-dev}"
+  local group="dev"
+  local assume_yes="false"
+  local group_set="false"
+  local arg
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --yes|-y) assume_yes="true" ;;
+      --help|-h)
+        printf 'Uso: avt install [--yes] [dev|ai]\n'
+        return 0
+        ;;
+      -* ) avt_err "Opción desconocida para install: ${arg}"; return 2 ;;
+      *)
+        if [[ "$group_set" == "true" ]]; then
+          avt_err "Solo se puede instalar un grupo por ejecución."
+          return 2
+        fi
+        group="$arg"
+        group_set="true"
+        ;;
+    esac
+  done
+
   local manifest="${AVT_ROOT}/registry/${group}.json"
 
   if [[ ! -f "$manifest" ]]; then
     avt_err "No existe el manifiesto: registry/${group}.json"
-    exit 1
+    return 1
   fi
 
   local desc
   desc="$(jq -r '.description // ""' "$manifest")"
   avt_info "Grupo [${group}]: ${desc}"
 
+  # Confirmar todas las selecciones antes de modificar el entorno.
+  local -a selected_pkg=()
+  local selection
+  # 2. Paquetes nativos pkg
+  if ! selection="$(avt_select_items "$manifest" "pkg" "Paquetes pkg de [${group}]" "$assume_yes")"; then return 1; fi
+  mapfile -t selected_pkg <<< "$selection"
+  (( ${#selected_pkg[@]} == 1 )) && [[ -z "${selected_pkg[0]}" ]] && selected_pkg=()
+
+  local -a selected_tur=()
+  # 3. Paquetes de Termux User Repository (tur-repo)
+  if ! selection="$(avt_select_items "$manifest" "tur_pkg" "Paquetes TUR de [${group}]" "$assume_yes")"; then return 1; fi
+  mapfile -t selected_tur <<< "$selection"
+  (( ${#selected_tur[@]} == 1 )) && [[ -z "${selected_tur[0]}" ]] && selected_tur=()
+
+  local -a selected_npm=()
+  # 4. Paquetes globales npm
+  if ! selection="$(avt_select_items "$manifest" "npm_global" "Herramientas Node/npm de [${group}]" "$assume_yes")"; then return 1; fi
+  mapfile -t selected_npm <<< "$selection"
+  (( ${#selected_npm[@]} == 1 )) && [[ -z "${selected_npm[0]}" ]] && selected_npm=()
+  if (( ${#selected_npm[@]} > 0 )); then
+    if ! avt_has npm; then
+      avt_err "Node.js/npm no está instalado. Ejecuta primero: avt install dev"
+      return 1
+    fi
+  fi
+
+  local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_npm[@]} ))
   # 1. Preparar glibc si el manifiesto lo requiere
-  if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]]; then
+  if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] && (( selected_count > 0 )); then
     avt_glibc_ensure
   fi
 
-  # 2. Paquetes nativos pkg
-  local -a selected_pkg=()
-  mapfile -t selected_pkg < <(avt_select_items "$manifest" "pkg" "Paquetes pkg de [${group}]")
   if (( ${#selected_pkg[@]} > 0 )); then
     avt_info "Instalando vía pkg: ${selected_pkg[*]}"
     pkg update -y
     pkg install -y "${selected_pkg[@]}"
   fi
 
-  # 3. Paquetes de Termux User Repository (tur-repo)
-  local -a selected_tur=()
-  mapfile -t selected_tur < <(avt_select_items "$manifest" "tur_pkg" "Paquetes TUR de [${group}]")
   if (( ${#selected_tur[@]} > 0 )); then
     if ! dpkg -s tur-repo >/dev/null 2>&1; then
       avt_info "Habilitando tur-repo..."
@@ -68,20 +129,13 @@ cmd_install() {
     pkg install -y "${selected_tur[@]}"
   fi
 
-  # 4. Paquetes globales npm
-  local -a selected_npm=()
-  mapfile -t selected_npm < <(avt_select_items "$manifest" "npm_global" "Herramientas Node/npm de [${group}]")
   if (( ${#selected_npm[@]} > 0 )); then
-    if ! avt_has npm; then
-      avt_err "Node.js/npm no está instalado. Ejecuta primero: avt install dev"
-      exit 1
-    fi
     avt_info "Instalando vía npm -g: ${selected_npm[*]}"
     npm install -g "${selected_npm[@]}"
   fi
 
   # Optimizar heap de Node automáticamente si Node está disponible
-  if avt_has node; then
+  if (( selected_count > 0 )) && avt_has node; then
     local heap_mb
     heap_mb="$(avt_calc_node_ram_mb)"
     avt_env_inject "runtime" "export NODE_OPTIONS=\"--max-old-space-size=${heap_mb}\""
@@ -137,6 +191,7 @@ cmd_tui() {
 
   local action
   action="$(gum choose \
+    "init         — Crear proyecto Node/TS con pnpm + AGENTS.md" \
     "install dev  — Instalar stack base (Node, Neovim, gh, Zsh)" \
     "install ai   — Instalar agentes IA + soporte glibc/proot" \
     "secrets      — Gestionar API keys de forma segura" \
@@ -144,6 +199,7 @@ cmd_tui() {
     "salir")"
 
   case "$action" in
+    init*)          avt_init_run ;;
     "install dev"*) cmd_install "dev" ;;
     "install ai"*)  cmd_install "ai" ;;
     secrets*)       cmd_secrets ;;
@@ -157,11 +213,13 @@ cmd_help() {
 Avant Termux (avt) v${AVT_VERSION}
 
 Uso:
-  avt                    Abre el menú interactivo táctil
-  avt install dev|ai     Instala herramientas desde registry/*.json
-  avt secrets [set|list] Gestiona API keys con permisos chmod 600
-  avt doctor             Audita Termux, RAM, glibc y herramientas
-  avt version            Muestra la versión instalada
+  avt                             Abre el menú interactivo táctil
+  avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web) + AGENTS.md
+  avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
+  avt install [--yes] dev|ai      Instala herramientas desde registry/*.json
+  avt secrets [set|list]          Gestiona API keys con permisos chmod 600
+  avt doctor                      Audita Termux, RAM, glibc y herramientas
+  avt version                     Muestra la versión instalada
 EOF
 }
 
@@ -171,6 +229,7 @@ main() {
 
   case "$subcmd" in
     "")       cmd_tui ;;
+    init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
     secrets)  cmd_secrets "$@" ;;
     doctor)   cmd_doctor ;;
@@ -184,5 +243,6 @@ main() {
   esac
 }
 
-main "$@"
-
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

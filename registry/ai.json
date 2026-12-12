@@ -1,16 +1,12 @@
 {
   "group": "ai",
   "description": "Agentes de programación IA en terminal y soporte de ejecución local",
-  "requires_tur": true,
   "requires_glibc": true,
   "pkg": [],
-  "tur_pkg": [
-    { "name": "ollama", "desc": "Motor de LLMs locales (requiere 6GB+ RAM libre)" }
-  ],
+  "tur_pkg": [],
   "npm_global": [
     { "name": "opencode-ai", "desc": "Agente de código TUI multi-modelo (OpenCode)" },
     { "name": "@google/gemini-cli", "desc": "Agente oficial Gemini CLI en terminal" },
     { "name": "@anthropic-ai/claude-code", "desc": "Agente oficial Claude Code" }
   ]
 }
-

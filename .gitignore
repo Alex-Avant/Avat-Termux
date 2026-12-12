@@ -1,0 +1,38 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+!.env.template
+.npmrc
+!.npmrc.example
+
+# Node.js / frontend build output
+node_modules/
+dist/
+.next/
+out/
+coverage/
+.turbo/
+.vercel/
+.pnpm-store/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Python environments, bytecode, and test/tool caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs, temporary files, and OS metadata
+*.log
+*.swp
+.DS_Store
+Thumbs.db
