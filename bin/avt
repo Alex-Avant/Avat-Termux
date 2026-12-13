@@ -16,6 +16,8 @@ source "${AVT_ROOT}/core/init.sh"
 source "${AVT_ROOT}/core/update.sh"
 # shellcheck source=core/shell.sh
 source "${AVT_ROOT}/core/shell.sh"
+# shellcheck source=core/opencode.sh
+source "${AVT_ROOT}/core/opencode.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
@@ -100,6 +102,11 @@ cmd_install() {
   mapfile -t selected_tur <<< "$selection"
   (( ${#selected_tur[@]} == 1 )) && [[ -z "${selected_tur[0]}" ]] && selected_tur=()
 
+  local -a selected_termux_bin=()
+  if ! selection="$(avt_select_items "$manifest" "termux_bin" "Binarios con compatibilidad Termux de [${group}]" "$assume_yes")"; then return 1; fi
+  mapfile -t selected_termux_bin <<< "$selection"
+  (( ${#selected_termux_bin[@]} == 1 )) && [[ -z "${selected_termux_bin[0]}" ]] && selected_termux_bin=()
+
   local -a selected_npm=()
   # 4. Paquetes globales npm
   if ! selection="$(avt_select_items "$manifest" "npm_global" "Herramientas Node/npm de [${group}]" "$assume_yes")"; then return 1; fi
@@ -112,14 +119,28 @@ cmd_install() {
     fi
   fi
 
-  local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_npm[@]} ))
+  if (( ${#selected_termux_bin[@]} > 0 )); then
+    if [[ "$(uname -m)" != "aarch64" ]]; then
+      avt_err "Los binarios Termux seleccionados solo están disponibles en aarch64."
+      return 1
+    fi
+    local dependency
+    for dependency in curl tar sha256sum; do
+      if ! avt_has "$dependency"; then
+        avt_err "Falta ${dependency}; instala primero el perfil dev."
+        return 1
+      fi
+    done
+  fi
+
+  local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_termux_bin[@]} + ${#selected_npm[@]} ))
   if (( selected_count == 0 )); then
     avt_warn "No se seleccionó ningún paquete de [${group}]; no se instaló nada."
     return 0
   fi
 
   # 1. Preparar glibc si el manifiesto lo requiere
-  if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] && (( selected_count > 0 )); then
+  if { [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] || (( ${#selected_termux_bin[@]} > 0 )); } && (( selected_count > 0 )); then
     avt_glibc_ensure
   fi
 
@@ -138,13 +159,18 @@ cmd_install() {
     pkg install -y "${selected_tur[@]}"
   fi
 
+  local selected_binary
+  for selected_binary in "${selected_termux_bin[@]}"; do
+    avt_opencode_install_termux "$manifest" "$selected_binary" || return 1
+  done
+
   if (( ${#selected_npm[@]} > 0 )); then
     avt_info "Instalando vía npm -g: ${selected_npm[*]}"
     npm install -g "${selected_npm[@]}"
   fi
 
   # Optimizar heap de Node automáticamente si Node está disponible
-  if [[ "$group" == "dev" || "$group" == "ai" ]] && (( selected_count > 0 )) && avt_has node; then
+  if (( selected_count > 0 )) && avt_has node && { [[ "$group" == "dev" ]] || (( ${#selected_npm[@]} > 0 )); }; then
     local heap_mb
     heap_mb="$(avt_calc_node_ram_mb)"
     avt_env_inject "runtime" "export NODE_OPTIONS=\"--max-old-space-size=${heap_mb}\""

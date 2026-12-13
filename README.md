@@ -95,8 +95,10 @@ uv run main.py
 seguridad solo funciona con instalaciones creadas por el bootstrap. Un checkout
 local se actualiza manualmente con `git pull --ff-only`.
 
-El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. Ollama está excluido
-por ahora.
+El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. OpenCode usa el binario
+Linux ARM64 oficial fijado en el manifiesto y verificado por SHA-256, ejecutado
+mediante glibc-runner. Es una ruta de compatibilidad de Avant: upstream no declara
+Android como plataforma soportada. Ollama está excluido por ahora.
 
 ## Seguridad
 

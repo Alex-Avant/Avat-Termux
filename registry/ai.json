@@ -1,11 +1,18 @@
 {
   "group": "ai",
-  "description": "Agentes de programación IA en terminal y soporte de ejecución local",
-  "requires_glibc": true,
+  "description": "Agentes de programación IA, incluidos binarios con compatibilidad Termux",
   "pkg": [],
   "tur_pkg": [],
+  "termux_bin": [
+    {
+      "name": "opencode",
+      "desc": "OpenCode 1.19.6 ARM64 mediante el runtime glibc de Termux",
+      "version": "v1.19.6",
+      "asset": "opencode-linux-arm64.tar.gz",
+      "sha256": "5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac"
+    }
+  ],
   "npm_global": [
-    { "name": "opencode-ai", "desc": "Agente de código TUI multi-modelo (OpenCode)" },
     { "name": "@google/gemini-cli", "desc": "Agente oficial Gemini CLI en terminal" },
     { "name": "@anthropic-ai/claude-code", "desc": "Agente oficial Claude Code" }
   ]

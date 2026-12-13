@@ -34,6 +34,10 @@ if jq -e '.tur_pkg[]? | select(.name == "ollama")' "${ROOT_DIR}/registry/ai.json
 fi
 jq -e '.pkg | any(.name == "python") and any(.name == "uv")' "${ROOT_DIR}/registry/python.json" >/dev/null || fail "Python profile should contain python and uv"
 jq -e '.pkg | any(.name == "zsh") and any(.name == "git")' "${ROOT_DIR}/registry/shell.json" >/dev/null || fail "shell profile should contain zsh and git"
+jq -e '.termux_bin | any(.name == "opencode")' "${ROOT_DIR}/registry/ai.json" >/dev/null || fail "OpenCode should use the Termux binary installer"
+if jq -e '.npm_global[]? | select(.name == "opencode-ai")' "${ROOT_DIR}/registry/ai.json" >/dev/null; then
+  fail "OpenCode should not use the unsupported Android npm package"
+fi
 jq -e '.pkg | any(.name == "eza") and any(.name == "starship") and any(.name == "lazygit") and any(.name == "direnv")' "${ROOT_DIR}/registry/terminal.json" >/dev/null || fail "terminal profile is incomplete"
 grep -Fq 'Tab o Ctrl+Espacio para marcar' "${ROOT_DIR}/bin/avt" || fail "Gum multi-select instructions should match its keys"
 pass "registry JSON, optional profiles, and Ollama exclusion"
@@ -237,6 +241,43 @@ if command -v python >/dev/null 2>&1; then
 fi
 pass "bundled Meslo font has a recognized TrueType/OpenType signature"
 
+opencode_source="${TEMP_DIR}/fake-opencode-source"
+mkdir -p "$opencode_source"
+printf '#!/usr/bin/env bash\nprintf "fake opencode binary\\n"\n' > "${opencode_source}/opencode"
+chmod +x "${opencode_source}/opencode"
+tar -czf "${TEMP_DIR}/opencode-linux-arm64.tar.gz" -C "$opencode_source" opencode
+opencode_sha="$(sha256sum "${TEMP_DIR}/opencode-linux-arm64.tar.gz" | awk '{print $1}')"
+jq -n --arg hash "$opencode_sha" '{termux_bin:[{name:"opencode",version:"v1.19.6",asset:"opencode-linux-arm64.tar.gz",sha256:$hash}]}' > "${TEMP_DIR}/opencode-fixture.json"
+(
+  export AVT_PREFIX="${TEMP_DIR}/opencode-prefix"
+  export AVT_CONFIG_DIR="${TEMP_DIR}/opencode-config"
+  export AVT_CONFIG_FILE="${AVT_CONFIG_DIR}/config.json"
+  export XDG_DATA_HOME="${TEMP_DIR}/opencode-data"
+  export AVT_TEST_ARCHIVE="${TEMP_DIR}/opencode-linux-arm64.tar.gz"
+  mkdir -p "${AVT_PREFIX}/bin" "$AVT_CONFIG_DIR"
+  avt_config_get() { printf 'native\n'; }
+  uname() { if [[ "${1:-}" == "-m" ]]; then printf 'aarch64\n'; else command uname "$@"; fi; }
+  grun() { printf 'opencode v1.19.6\n'; }
+  curl() {
+    local output_file=""
+    while (($#)); do
+      if [[ "$1" == "-o" && $# -ge 2 ]]; then output_file="$2"; shift 2; else shift; fi
+    done
+    [[ -n "$output_file" ]] || return 2
+    cp "$AVT_TEST_ARCHIVE" "$output_file"
+  }
+  avt_opencode_install_termux "${TEMP_DIR}/opencode-fixture.json" opencode
+  [[ -f "${XDG_DATA_HOME}/avant/opencode/v1.19.6/opencode" ]] || fail "OpenCode binary was not staged"
+  [[ -f "${AVT_PREFIX}/bin/opencode" ]] || fail "OpenCode wrapper was not installed"
+  grep -Fq '# AVT_OPENCODE_WRAPPER' "${AVT_PREFIX}/bin/opencode" || fail "OpenCode wrapper marker missing"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "${AVT_PREFIX}/bin/opencode"
+  chmod +x "${AVT_PREFIX}/bin/opencode"
+  avt_opencode_install_termux "${TEMP_DIR}/opencode-fixture.json" opencode
+  compgen -G "${AVT_CONFIG_DIR}/backups/opencode-wrapper.*" >/dev/null || fail "existing OpenCode wrapper was not backed up"
+  grep -Fq '# AVT_OPENCODE_WRAPPER' "${AVT_PREFIX}/bin/opencode" || fail "OpenCode wrapper was not restored after backup"
+) >/dev/null 2>&1 || fail "Termux OpenCode installer fixture failed"
+pass "OpenCode install uses a verified Linux ARM64 archive and preserves an existing wrapper"
+
 bootstrap_source="${TEMP_DIR}/bootstrap-source"
 bootstrap_origin="${TEMP_DIR}/bootstrap-origin.git"
 bootstrap_home="${TEMP_DIR}/bootstrap-home"
@@ -303,7 +344,9 @@ if AVT_DISABLE_GUM=1 cmd_install dev >"${TEMP_DIR}/install.out" 2>&1; then
 fi
 grep -q -- '--yes' "${TEMP_DIR}/install.out" || fail "safe selection refusal did not explain --yes"
 selection="$(avt_select_items "${ROOT_DIR}/registry/ai.json" npm_global ai true)"
-[[ "$(printf '%s\n' "$selection" | wc -l)" == "3" ]] || fail "explicit selection did not include all AI CLIs"
+[[ "$(printf '%s\n' "$selection" | wc -l)" == "2" ]] || fail "explicit selection did not include all npm AI CLIs"
+opencode_selection="$(avt_select_items "${ROOT_DIR}/registry/ai.json" termux_bin ai true)"
+[[ "$opencode_selection" == "opencode" ]] || fail "OpenCode should be routed through the Termux binary installer"
 pass "non-interactive selection requires explicit --yes"
 
 avt_select_items() { return 0; }
