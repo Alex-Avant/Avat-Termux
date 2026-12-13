@@ -255,6 +255,7 @@ jq -n --arg hash "$opencode_sha" '{termux_bin:[{name:"opencode",version:"v1.19.6
   export XDG_DATA_HOME="${TEMP_DIR}/opencode-data"
   export AVT_TEST_ARCHIVE="${TEMP_DIR}/opencode-linux-arm64.tar.gz"
   mkdir -p "${AVT_PREFIX}/bin" "$AVT_CONFIG_DIR"
+  avt_glibc_ensure() { return 0; }
   avt_config_get() { printf 'native\n'; }
   uname() { if [[ "${1:-}" == "-m" ]]; then printf 'aarch64\n'; else command uname "$@"; fi; }
   grun() { printf 'opencode v1.19.6\n'; }
@@ -349,11 +350,16 @@ opencode_selection="$(avt_select_items "${ROOT_DIR}/registry/ai.json" termux_bin
 [[ "$opencode_selection" == "opencode" ]] || fail "OpenCode should be routed through the Termux binary installer"
 pass "non-interactive selection requires explicit --yes"
 
-avt_select_items() { return 0; }
 avt_glibc_ensure() { fail "glibc was prepared although nothing was selected"; }
-if ! AVT_DISABLE_GUM=1 cmd_install ai >"${TEMP_DIR}/empty-install.out" 2>&1; then
+empty_registry_root="${TEMP_DIR}/empty-registry-root"
+mkdir -p "${empty_registry_root}/registry"
+jq -n '{description:"empty selection fixture",requires_glibc:true,pkg:[],tur_pkg:[],termux_bin:[],npm_global:[]}' > "${empty_registry_root}/registry/empty.json"
+previous_avt_root="$AVT_ROOT"
+AVT_ROOT="$empty_registry_root"
+if ! AVT_DISABLE_GUM=1 cmd_install empty >"${TEMP_DIR}/empty-install.out" 2>&1; then
   fail "an empty selection should finish without installing anything"
 fi
+AVT_ROOT="$previous_avt_root"
 grep -q 'no se instaló nada' "${TEMP_DIR}/empty-install.out" || fail "empty install should explain that nothing was installed"
 if grep -q 'finalizada' "${TEMP_DIR}/empty-install.out"; then
   fail "empty install should not claim a successful package installation"
