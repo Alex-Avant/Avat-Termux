@@ -5,12 +5,14 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-13
 
 ### Fixed
 - OpenCode installation on Termux no longer relies on its npm package's
   unsupported Android platform entry; it uses a checksum-verified Linux ARM64
   release through Termux glibc compatibility.
+- CI smoke tests are compatible with ShellCheck 0.11 and no longer redefine
+  helpers after using them.
 
 ## [0.3.0] - 2026-12-13
 

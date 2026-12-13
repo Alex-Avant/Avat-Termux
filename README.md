@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.3.0"
+export AVT_REF="v0.3.1"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -126,8 +126,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.3.0 -m "Avant Termux v0.3.0"
-git push origin v0.3.0
+git tag -a v0.3.1 -m "Avant Termux v0.3.1"
+git push origin v0.3.1
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
