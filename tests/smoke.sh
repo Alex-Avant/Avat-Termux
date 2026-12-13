@@ -35,6 +35,11 @@ jq -e '.pkg | any(.name == "python") and any(.name == "uv")' "${ROOT_DIR}/regist
 jq -e '.pkg | any(.name == "eza") and any(.name == "starship") and any(.name == "lazygit") and any(.name == "direnv")' "${ROOT_DIR}/registry/terminal.json" >/dev/null || fail "terminal profile is incomplete"
 pass "registry JSON, optional profiles, and Ollama exclusion"
 
+version="$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not stable SemVer"
+[[ "$(bash "${ROOT_DIR}/bin/avt" version)" == "avt v${version}" ]] || fail "CLI version does not match VERSION"
+pass "CLI version matches VERSION"
+
 git -C "$ROOT_DIR" check-ignore -q --no-index .env.production || fail "root ignore misses .env.production"
 git -C "$ROOT_DIR" check-ignore -q --no-index .npmrc || fail "root ignore misses .npmrc"
 if git -C "$ROOT_DIR" check-ignore -q --no-index .env.example; then
@@ -67,6 +72,7 @@ pass "doctor handles missing Termux build metadata"
 printf "quoted'value-and-secret-123456\n" | AVT_DISABLE_GUM=1 avt_secrets_set TEST_TOKEN >/dev/null
 secret_file="${XDG_CONFIG_HOME}/avant/secrets.env"
 [[ "$(stat -c '%a' "$secret_file")" == "600" ]] || fail "secret vault permissions"
+# shellcheck disable=SC1090 # The generated vault lives in an isolated temporary HOME.
 source "$secret_file"
 [[ "$TEST_TOKEN" == "quoted'value-and-secret-123456" ]] || fail "secret round trip with shell quote"
 avt_secrets_list > "${TEMP_DIR}/secret-list.out"
@@ -131,6 +137,95 @@ if command -v python >/dev/null 2>&1 && python -c 'import tomllib' >/dev/null 2>
   python -c 'import pathlib, sys, tomllib; p = tomllib.loads(pathlib.Path(sys.argv[1]).read_text()); assert p["project"]["name"] == "sample-python"; assert p["tool"]["uv"]["python-downloads"] == "never"' "${python_project}/pyproject.toml"
 fi
 pass "py-cli uses system Python, uv, and Python-specific agent instructions without Node/pnpm"
+
+if AVT_DISABLE_GUM=1 avt_update_self >"${TEMP_DIR}/update-unmanaged.out" 2>&1; then
+  fail "self-update should reject a local checkout without managed-install metadata"
+fi
+grep -q 'no fue instalada por el bootstrap' "${TEMP_DIR}/update-unmanaged.out" || fail "local checkout update refusal is unclear"
+
+update_origin="${TEMP_DIR}/update-origin.git"
+update_source="${TEMP_DIR}/update-source"
+managed_install="${TEMP_DIR}/managed-install"
+expected_remote="https://github.com/Alex-Avant/Avat-Termux.git"
+git init --bare -q "$update_origin"
+git init -q -b main "$update_source"
+printf '0.2.0\n' > "${update_source}/VERSION"
+printf 'old release\n' > "${update_source}/release.txt"
+git -C "$update_source" add VERSION release.txt
+git -C "$update_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' commit -q -m 'release v0.2.0'
+git -C "$update_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' tag -a v0.2.0 -m 'v0.2.0'
+git -C "$update_source" remote add origin "$update_origin"
+git -C "$update_source" push -q origin main --tags
+printf '0.2.1\n' > "${update_source}/VERSION"
+printf 'new release\n' > "${update_source}/release.txt"
+git -C "$update_source" add VERSION release.txt
+git -C "$update_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' commit -q -m 'release v0.2.1'
+git -C "$update_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' tag -a v0.2.1 -m 'v0.2.1'
+git -C "$update_source" push -q origin main --tags
+git clone -q --depth 1 --branch v0.2.0 "file://${update_origin}" "$managed_install" 2>/dev/null || fail "could not clone tagged managed-install fixture"
+git -C "$managed_install" config remote.origin.url "$expected_remote"
+git -C "$managed_install" config --add "url.file://${update_origin}.insteadOf" "$expected_remote"
+mkdir -p "${AVT_CONFIG_DIR}"
+printf '%s\n%s\n' "$(readlink -f "$managed_install")" "$expected_remote" > "${AVT_CONFIG_DIR}/managed-install"
+previous_root="$AVT_ROOT"
+AVT_ROOT="$managed_install"
+printf 'local edit\n' > "${managed_install}/local-change.txt"
+if AVT_DISABLE_GUM=1 avt_update_self >"${TEMP_DIR}/update-dirty.out" 2>&1; then
+  fail "self-update should refuse dirty managed installations"
+fi
+grep -q 'cambios locales' "${TEMP_DIR}/update-dirty.out" || fail "dirty update refusal is unclear"
+[[ "$(<"${managed_install}/VERSION")" == '0.2.0' ]] || fail "dirty update changed the installed version"
+rm "${managed_install}/local-change.txt"
+AVT_DISABLE_GUM=1 avt_update_self > "${TEMP_DIR}/update-managed.out" 2>&1 || fail "managed self-update failed"
+AVT_ROOT="$previous_root"
+[[ "$(<"${managed_install}/VERSION")" == '0.2.1' ]] || fail "self-update did not check out the latest stable tag"
+grep -q 'v0.2.0 a v0.2.1' "${TEMP_DIR}/update-managed.out" || fail "self-update version report is missing"
+pass "self-update checks managed clean installs and updates to the latest stable tag"
+
+bootstrap_source="${TEMP_DIR}/bootstrap-source"
+bootstrap_origin="${TEMP_DIR}/bootstrap-origin.git"
+bootstrap_home="${TEMP_DIR}/bootstrap-home"
+bootstrap_xdg="${TEMP_DIR}/bootstrap-xdg"
+bootstrap_prefix="${TEMP_DIR}/bootstrap-prefix"
+bootstrap_url="https://github.com/AvantSmoke/AvantSmoke.git"
+bootstrap_install="${bootstrap_home}/.local/share/avant-termux"
+mkdir -p "${bootstrap_source}/bin" "${bootstrap_prefix}/bin" "$bootstrap_home"
+git init --bare -q "$bootstrap_origin"
+git init -q -b main "$bootstrap_source"
+cp "${ROOT_DIR}/install.sh" "${bootstrap_source}/install.sh"
+printf '0.2.0\n' > "${bootstrap_source}/VERSION"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${bootstrap_source}/bin/avt"
+git -C "$bootstrap_source" add install.sh VERSION bin/avt
+git -C "$bootstrap_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' commit -q -m 'installer fixture'
+git -C "$bootstrap_source" -c user.name='Smoke Test' -c user.email='smoke@example.invalid' tag -a v0.2.0 -m 'v0.2.0'
+git -C "$bootstrap_source" remote add origin "$bootstrap_origin"
+git -C "$bootstrap_source" push -q origin main --tags
+(
+  cd "$TEMP_DIR"
+  export TEMP_DIR
+  pkg() { printf '%s\n' "$*" >> "${TEMP_DIR}/bootstrap-pkg.log"; }
+  export -f pkg
+  export HOME="$bootstrap_home"
+  export XDG_CONFIG_HOME="$bootstrap_xdg"
+  export PREFIX="$bootstrap_prefix"
+  export AVT_REPO_URL="$bootstrap_url"
+  export AVT_REF=v0.2.0
+  export AVT_INSTALL_DIR="$bootstrap_install"
+  export GIT_CONFIG_COUNT=1
+  export GIT_CONFIG_KEY_0="url.file://${bootstrap_origin}.insteadOf"
+  export GIT_CONFIG_VALUE_0="$bootstrap_url"
+  bash -s < "${ROOT_DIR}/install.sh"
+) >"${TEMP_DIR}/bootstrap.out" 2>&1 || {
+  while IFS= read -r line; do printf '  %s\n' "$line" >&2; done < "${TEMP_DIR}/bootstrap.out"
+  fail "pinned curl-style installer bootstrap failed"
+}
+[[ -L "${bootstrap_prefix}/bin/avt" ]] || fail "bootstrap did not link the CLI"
+[[ "$(git -C "$bootstrap_install" describe --tags --exact-match HEAD)" == "v0.2.0" ]] || fail "bootstrap did not clone the requested tag"
+mapfile -t bootstrap_metadata < "${bootstrap_xdg}/avant/managed-install"
+[[ "${bootstrap_metadata[0]}" == "$(readlink -f "$bootstrap_install")" ]] || fail "bootstrap managed-install marker has the wrong path"
+[[ "${bootstrap_metadata[1]}" == "$bootstrap_url" ]] || fail "bootstrap managed-install marker has the wrong origin"
+[[ "$(stat -c '%a' "${bootstrap_xdg}/avant/managed-install")" == "600" ]] || fail "bootstrap marker permissions"
+pass "curl-style bootstrap installs the requested tag and records managed metadata"
 
 agents_project="${TEMP_DIR}/agents-project"
 mkdir -p "$agents_project"

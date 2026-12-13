@@ -20,16 +20,19 @@ cd Avat-Termux
 bash install.sh
 ```
 
-También se puede instalar mediante `curl | bash`:
+Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/main/install.sh" | bash
+export AVT_REF="v0.2.0"
+curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
 El instalador bootstrap clona el repositorio en
 `~/.local/share/avant-termux` y ejecuta el instalador local. Ejecuta `curl | bash`
-solo si confías en el repositorio y has revisado el instalador.
+solo si confías en el repositorio y has revisado el instalador. Volver a ejecutar
+el bootstrap no cambia automáticamente el checkout existente; usa `avt update`
+para actualizar una instalación administrada.
 
 ## Comandos
 
@@ -41,6 +44,7 @@ avt install ai              Seleccionar e instalar agentes de código IA
 avt install python          Instalar Python + uv (opcional)
 avt install terminal        Instalar utilidades CLI opcionales
 avt install --yes dev       Instalar explícitamente todo un grupo
+avt update                  Actualizar Avant Termux (solo checkout administrado)
 avt secrets set [NOMBRE]    Guardar una clave sin pasar su valor como argumento
 avt secrets list            Listar nombres de claves (valores enmascarados)
 avt init [NOMBRE] [PLANTILLA] Crear un proyecto
@@ -71,6 +75,10 @@ cd demo
 uv run main.py
 ```
 
+`avt update` actualiza únicamente el framework, no los paquetes de Termux. Por
+seguridad solo funciona con instalaciones creadas por el bootstrap. Un checkout
+local se actualiza manualmente con `git pull --ff-only`.
+
 El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. Ollama está excluido
 por ahora.
 
@@ -91,6 +99,21 @@ bash tests/smoke.sh
 
 Los scripts también se validan con `bash -n`. Se recomienda ShellCheck cuando
 esté disponible (`pkg install shellcheck`).
+
+## Publicar una release
+
+La versión activa está en `VERSION`; debe coincidir con el tag `vMAJOR.MINOR.PATCH`.
+El workflow corre al subir el tag; crea la GitHub Release cuando los checks pasen.
+Para la release inicial:
+
+```bash
+git push origin main
+git tag -a v0.2.0 -m "Avant Termux v0.2.0"
+git push origin v0.2.0
+```
+
+Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
+de [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencia
 

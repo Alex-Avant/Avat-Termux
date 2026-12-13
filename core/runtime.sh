@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-export AVT_VERSION="0.1.0"
+AVT_VERSION="0.0.0-dev"
+if [[ -n "${AVT_ROOT:-}" && -f "${AVT_ROOT}/VERSION" ]]; then
+  IFS= read -r AVT_VERSION < "${AVT_ROOT}/VERSION"
+fi
+export AVT_VERSION
 export AVT_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/avant"
 export AVT_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
@@ -124,9 +128,17 @@ avt_doctor() {
   printf '  Prefix       : %s\n' "$AVT_PREFIX"
   printf '  RAM total    : %s MB (Node heap sugerido: %s MB)\n' "$ram_mb" "$node_heap"
 
-  [[ "$arch" == "aarch64" ]] && avt_ok "Arquitectura aarch64 compatible" || avt_warn "Arquitectura no aarch64: algunos binarios glibc pueden fallar"
+  if [[ "$arch" == "aarch64" ]]; then
+    avt_ok "Arquitectura aarch64 compatible"
+  else
+    avt_warn "Arquitectura no aarch64: algunos binarios glibc pueden fallar"
+  fi
   [[ "$release" == "GOOGLE_PLAY_STORE" ]] && avt_warn "Usas build de Google Play; se recomienda F-Droid o GitHub Releases"
-  [[ -d "$HOME/storage" ]] && avt_ok "Almacenamiento compartido habilitado" || avt_warn "Ejecuta 'termux-setup-storage' para acceder a archivos de Android"
+  if [[ -d "$HOME/storage" ]]; then
+    avt_ok "Almacenamiento compartido habilitado"
+  else
+    avt_warn "Ejecuta 'termux-setup-storage' para acceder a archivos de Android"
+  fi
 
   local tool
   for tool in git jq gum fzf zsh nvim node pnpm gh; do

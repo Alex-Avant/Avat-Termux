@@ -4,14 +4,16 @@ set -Eeuo pipefail
 SOURCE_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 AVT_ROOT="$(cd "$(dirname "$SOURCE_PATH")/.." && pwd)"
 
-# shellcheck source=../core/runtime.sh
+# shellcheck source=core/runtime.sh
 source "${AVT_ROOT}/core/runtime.sh"
-# shellcheck source=../core/secrets.sh
+# shellcheck source=core/secrets.sh
 source "${AVT_ROOT}/core/secrets.sh"
-# shellcheck source=../core/glibc.sh
+# shellcheck source=core/glibc.sh
 source "${AVT_ROOT}/core/glibc.sh"
-# shellcheck source=../core/init.sh
+# shellcheck source=core/init.sh
 source "${AVT_ROOT}/core/init.sh"
+# shellcheck source=core/update.sh
+source "${AVT_ROOT}/core/update.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
@@ -176,7 +178,11 @@ cmd_doctor() {
   local glibc_mode
   glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
   printf '  Modo glibc   : %s\n' "$glibc_mode"
-  [[ -f "$AVT_SECRETS_FILE" ]] && avt_ok "Bóveda de secretos activa (chmod 600)" || avt_warn "Sin API keys configuradas (usa: avt secrets)"
+  if [[ -f "$AVT_SECRETS_FILE" ]]; then
+    avt_ok "Bóveda de secretos activa (chmod 600)"
+  else
+    avt_warn "Sin API keys configuradas (usa: avt secrets)"
+  fi
 }
 
 cmd_tui() {
@@ -196,6 +202,7 @@ cmd_tui() {
     "install ai   — Instalar agentes IA + soporte glibc/proot" \
     "install python — Instalar Python + uv (opcional)" \
     "install terminal — Instalar utilidades CLI opcionales" \
+    "update       — Actualizar instalación administrada" \
     "secrets      — Gestionar API keys de forma segura" \
     "doctor       — Diagnosticar Termux, RAM y runtime" \
     "salir")"
@@ -206,6 +213,7 @@ cmd_tui() {
     "install ai"*)  cmd_install "ai" ;;
     "install python"*) cmd_install "python" ;;
     "install terminal"*) cmd_install "terminal" ;;
+    update*)             avt_update_self ;;
     secrets*)       cmd_secrets ;;
     doctor*)        cmd_doctor ;;
     *)              exit 0 ;;
@@ -221,6 +229,7 @@ Uso:
   avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
   avt install [--yes] GRUPO       Instala dev, ai, python o terminal desde registry/
+  avt update                      Actualiza la instalación administrada a un tag estable
   avt secrets [set|list]          Gestiona API keys con permisos chmod 600
   avt doctor                      Audita Termux, RAM, glibc y herramientas
   avt version                     Muestra la versión instalada
@@ -235,6 +244,7 @@ main() {
     "")       cmd_tui ;;
     init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
+    update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;
     doctor)   cmd_doctor ;;
     version|-v|--version) printf 'avt v%s\n' "$AVT_VERSION" ;;
