@@ -5,6 +5,13 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- Read-only `avt self-check` command to report version consistency,
+  installation mode, base tools, registries, shell components, secret-vault
+  permissions, glibc mode, and OpenCode status without exposing secrets.
+
 ## [0.3.1] - 2026-12-13
 
 ### Fixed

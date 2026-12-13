@@ -89,6 +89,18 @@ if grep -q 'quoted\|123456' "${TEMP_DIR}/secret-list.out"; then
 fi
 pass "secret storage, quoting, permissions, and masking"
 
+selfcheck_before="$(stat -c '%Y %s %a' "$secret_file")"
+selfcheck_output="$(AVT_DISABLE_GUM=1 bash "${ROOT_DIR}/bin/avt" self-check)"
+selfcheck_after="$(stat -c '%Y %s %a' "$secret_file")"
+[[ "$selfcheck_output" == *"Versión coherente con VERSION"* ]] || fail "self-check did not report version consistency"
+[[ "$selfcheck_output" == *"Self-check completado"* ]] || fail "self-check did not finish"
+[[ "$selfcheck_output" == *"Bóveda de secretos con permisos 600"* ]] || fail "self-check did not verify the secret vault"
+if grep -q 'quoted\|123456' <<< "$selfcheck_output"; then
+  fail "self-check leaked a secret value"
+fi
+[[ "$selfcheck_before" == "$selfcheck_after" ]] || fail "self-check modified the secret vault"
+pass "self-check is read-only and never exposes secret values"
+
 project_dir="${TEMP_DIR}/project"
 mkdir -p "$project_dir"
 printf 'keep-this-ignore\n' > "${project_dir}/.gitignore"
@@ -278,6 +290,34 @@ jq -n --arg hash "$opencode_sha" '{termux_bin:[{name:"opencode",version:"v1.19.6
   grep -Fq '# AVT_OPENCODE_WRAPPER' "${AVT_PREFIX}/bin/opencode" || fail "OpenCode wrapper was not restored after backup"
 ) >/dev/null 2>&1 || fail "Termux OpenCode installer fixture failed"
 pass "OpenCode install uses a verified Linux ARM64 archive and preserves an existing wrapper"
+
+bad_hash="$(printf '%064d' 0)"
+jq -n --arg hash "$bad_hash" '{termux_bin:[{name:"opencode",version:"v1.19.6",asset:"opencode-linux-arm64.tar.gz",sha256:$hash}]}' > "${TEMP_DIR}/opencode-bad-fixture.json"
+(
+  export AVT_PREFIX="${TEMP_DIR}/opencode-bad-prefix"
+  export AVT_CONFIG_DIR="${TEMP_DIR}/opencode-bad-config"
+  export AVT_CONFIG_FILE="${AVT_CONFIG_DIR}/config.json"
+  export XDG_DATA_HOME="${TEMP_DIR}/opencode-bad-data"
+  export AVT_TEST_ARCHIVE="${TEMP_DIR}/opencode-linux-arm64.tar.gz"
+  mkdir -p "${AVT_PREFIX}/bin" "$AVT_CONFIG_DIR"
+  avt_glibc_ensure() { return 0; }
+  avt_config_get() { printf 'native\n'; }
+  uname() { if [[ "${1:-}" == "-m" ]]; then printf 'aarch64\n'; else command uname "$@"; fi; }
+  grun() { printf 'opencode v1.19.6\n'; }
+  curl() {
+    local output_file=""
+    while (($#)); do
+      if [[ "$1" == "-o" && $# -ge 2 ]]; then output_file="$2"; shift 2; else shift; fi
+    done
+    [[ -n "$output_file" ]] || return 2
+    cp "$AVT_TEST_ARCHIVE" "$output_file"
+  }
+  if avt_opencode_install_termux "${TEMP_DIR}/opencode-bad-fixture.json" opencode >/dev/null 2>&1; then
+    fail "OpenCode installer accepted a bad checksum"
+  fi
+  [[ ! -f "${XDG_DATA_HOME}/avant/opencode/v1.19.6/opencode" ]] || fail "OpenCode binary was staged despite a bad checksum"
+) || fail "bad-checksum fixture failed"
+pass "OpenCode installer rejects a checksum mismatch"
 
 bootstrap_source="${TEMP_DIR}/bootstrap-source"
 bootstrap_origin="${TEMP_DIR}/bootstrap-origin.git"

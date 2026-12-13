@@ -267,6 +267,7 @@ cmd_tui() {
     "update       — Actualizar instalación administrada" \
     "secrets      — Gestionar API keys de forma segura" \
     "doctor       — Diagnosticar Termux, RAM y runtime" \
+    "self-check   — Verificar la instalación sin cambiar nada" \
     "salir")"
 
   case "$action" in
@@ -282,6 +283,7 @@ cmd_tui() {
     update*)             avt_update_self ;;
     secrets*)       cmd_secrets ;;
     doctor*)        cmd_doctor ;;
+    self-check*)    avt_self_check ;;
     *)              exit 0 ;;
   esac
 }
@@ -302,6 +304,7 @@ Uso:
   avt update                      Actualiza la instalación administrada a un tag estable
   avt secrets [set|list]          Gestiona API keys con permisos chmod 600
   avt doctor                      Audita Termux, RAM, glibc y herramientas
+  avt self-check                  Verifica la instalación sin modificar nada
   avt version                     Muestra la versión instalada
 EOF
 }
@@ -318,6 +321,7 @@ main() {
     update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;
     doctor)   cmd_doctor ;;
+    self-check|selfcheck|check) avt_self_check ;;
     version|-v|--version) printf 'avt v%s\n' "$AVT_VERSION" ;;
     help|-h|--help) cmd_help ;;
     *)

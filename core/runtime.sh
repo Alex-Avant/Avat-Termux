@@ -157,3 +157,122 @@ avt_doctor() {
     fi
   done
 }
+
+# --- Verificación local de solo lectura ---
+avt_self_check() {
+  local marker_file="${AVT_CONFIG_DIR}/managed-install"
+  local expected_version="no disponible"
+  local tool manifest manifest_count manifest_errors glibc_mode secrets_mode
+  local omz_dir theme_dir wrapper
+
+  avt_info "Avant Termux self-check v${AVT_VERSION}"
+  printf '  Root         : %s\n' "${AVT_ROOT:-no detectado}"
+
+  if [[ -n "${AVT_ROOT:-}" && -f "${AVT_ROOT}/VERSION" ]]; then
+    IFS= read -r expected_version < "${AVT_ROOT}/VERSION"
+    expected_version="${expected_version//[[:space:]]/}"
+  fi
+  if [[ "$expected_version" == "$AVT_VERSION" ]]; then
+    avt_ok "Versión coherente con VERSION (${AVT_VERSION})"
+  else
+    avt_warn "La CLI indica ${AVT_VERSION} pero VERSION indica ${expected_version}"
+  fi
+
+  if [[ -f "$marker_file" ]]; then
+    avt_ok "Instalación administrada registrada"
+  else
+    avt_info "Instalación local o no administrada; avt update no se aplicará"
+  fi
+
+  for tool in git jq curl gum fzf tar sha256sum; do
+    if avt_has "$tool"; then
+      avt_ok "Herramienta base ${tool} disponible"
+    else
+      avt_warn "Falta la herramienta base ${tool}"
+    fi
+  done
+
+  for tool in node pnpm npm python uv zsh grun proot; do
+    if avt_has "$tool"; then
+      avt_ok "Componente opcional ${tool} disponible"
+    else
+      avt_info "Componente opcional ${tool} no instalado"
+    fi
+  done
+
+  if avt_has jq; then
+    manifest_count=0
+    manifest_errors=0
+    for manifest in "${AVT_ROOT:-}"/registry/*.json; do
+      [[ -f "$manifest" ]] || continue
+      manifest_count=$((manifest_count + 1))
+      if ! jq -e . "$manifest" >/dev/null 2>&1; then
+        avt_warn "Manifiesto inválido: ${manifest}"
+        manifest_errors=$((manifest_errors + 1))
+      fi
+    done
+    if (( manifest_count > 0 && manifest_errors == 0 )); then
+      avt_ok "${manifest_count} manifiestos JSON válidos"
+    elif (( manifest_count == 0 )); then
+      avt_warn "No se encontraron manifiestos JSON"
+    fi
+  else
+    avt_warn "No se pudieron validar los manifiestos sin jq"
+  fi
+
+  if [[ -f "${HOME}/.zshrc" ]]; then
+    avt_ok "Zsh configuration file presente"
+    if grep -Eq '^[[:space:]]*ZSH_THEME[[:space:]]*=' "${HOME}/.zshrc"; then
+      avt_ok "Tema Zsh declarado"
+    else
+      avt_info "No hay una asignación ZSH_THEME en .zshrc"
+    fi
+  else
+    avt_info "No hay archivo .zshrc; ejecuta avt shell setup si procede"
+  fi
+
+  omz_dir="${AVT_ZSH_DIR:-${HOME}/.oh-my-zsh}"
+  theme_dir="${omz_dir}/custom/themes/powerlevel10k"
+  if [[ -f "${omz_dir}/oh-my-zsh.sh" ]]; then
+    avt_ok "Oh My Zsh disponible"
+  else
+    avt_info "Oh My Zsh no detectado"
+  fi
+  if [[ -f "${theme_dir}/powerlevel10k.zsh-theme" ]]; then
+    avt_ok "Powerlevel10k disponible"
+  else
+    avt_info "Powerlevel10k no detectado"
+  fi
+  if [[ -f "${HOME}/.termux/font.ttf" ]]; then
+    avt_ok "Fuente Termux configurada"
+  else
+    avt_info "No hay fuente personalizada en ~/.termux/font.ttf"
+  fi
+
+  if [[ -f "$AVT_SECRETS_FILE" ]]; then
+    secrets_mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"
+    if [[ "$secrets_mode" == "600" ]]; then
+      avt_ok "Bóveda de secretos con permisos 600"
+    else
+      avt_warn "La bóveda de secretos tiene permisos ${secrets_mode}; se recomienda 600"
+    fi
+  else
+    avt_info "No hay bóveda de secretos configurada"
+  fi
+
+  glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
+  printf '  glibc        : %s\n' "$glibc_mode"
+
+  wrapper="${AVT_PREFIX}/bin/opencode"
+  if [[ -x "$wrapper" ]]; then
+    if [[ -f "$wrapper" ]] && grep -Fq '# AVT_OPENCODE_WRAPPER' "$wrapper"; then
+      avt_ok "OpenCode administrado por Avant"
+    else
+      avt_ok "OpenCode disponible en el sistema"
+    fi
+  else
+    avt_info "OpenCode no detectado en ${wrapper}"
+  fi
+
+  avt_ok "Self-check completado; no se instaló ni modificó nada"
+}

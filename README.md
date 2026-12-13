@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.3.1"
+export AVT_REF="v0.4.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -39,6 +39,7 @@ para actualizar una instalación administrada.
 ```text
 avt                         Abrir el menú interactivo
 avt doctor                  Revisar Termux, RAM y herramientas instaladas
+avt self-check              Verificar la instalación sin modificar nada
 avt install dev             Seleccionar e instalar herramientas de desarrollo
 avt install ai              Seleccionar e instalar agentes de código IA
 avt install python          Instalar Python + uv (opcional)
@@ -118,6 +119,25 @@ bash tests/smoke.sh
 Los scripts también se validan con `bash -n`. Se recomienda ShellCheck cuando
 esté disponible (`pkg install shellcheck`).
 
+## Solución de problemas
+
+- `unsupported platform` al instalar OpenCode: significa que se usó el paquete
+  NPM, que no declara Android como plataforma soportada. Actualiza a esta
+  versión y selecciona OpenCode desde `avt install ai` para usar el binario
+  ARM64 verificado por checksum.
+- `avt update` indica que no es una instalación administrada: el checkout no fue
+  creado por el bootstrap. Actualízalo manualmente con
+  `git -C "$AVT_ROOT" pull --ff-only`, o reinstala desde una release para usar
+  `avt update`.
+- El prompt no muestra los iconos: instala la fuente incluida con
+  `avt shell font install`, reinicia Termux y ejecuta `p10k configure`.
+
+Para revisar cualquiera de estos estados sin modificar nada:
+
+```bash
+avt self-check
+```
+
 ## Publicar una release
 
 La versión activa está en `VERSION`; debe coincidir con el tag `vMAJOR.MINOR.PATCH`.
@@ -126,8 +146,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.3.1 -m "Avant Termux v0.3.1"
-git push origin v0.3.1
+git tag -a v0.4.0 -m "Avant Termux v0.4.0"
+git push origin v0.4.0
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
