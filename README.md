@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.4.0"
+export AVT_REF="v0.4.1"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -96,10 +96,11 @@ uv run main.py
 seguridad solo funciona con instalaciones creadas por el bootstrap. Un checkout
 local se actualiza manualmente con `git pull --ff-only`.
 
-El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. OpenCode usa el binario
-Linux ARM64 oficial fijado en el manifiesto y verificado por SHA-256, ejecutado
-mediante glibc-runner. Es una ruta de compatibilidad de Avant: upstream no declara
-Android como plataforma soportada. Ollama está excluido por ahora.
+El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. Los tres se muestran
+juntos en un único selector, aunque se instalan por rutas distintas: OpenCode usa
+el binario Linux ARM64 oficial fijado en el manifiesto y verificado por SHA-256,
+ejecutado mediante glibc-runner. Es una ruta de compatibilidad de Avant: upstream
+no declara Android como plataforma soportada. Ollama está excluido por ahora.
 
 ## Seguridad
 
@@ -121,6 +122,10 @@ esté disponible (`pkg install shellcheck`).
 
 ## Solución de problemas
 
+- `No mirror or mirror group selected`, `None of the mirrors are accessible` o
+  `Failed to fetch` al instalar paquetes: revisa tu conexión y elige un mirror
+  accesible con `termux-change-repo`; después vuelve a intentarlo. Avant no cambia
+  mirrors automáticamente ni desactiva verificaciones de integridad.
 - `unsupported platform` al instalar OpenCode: significa que se usó el paquete
   NPM, que no declara Android como plataforma soportada. Actualiza a esta
   versión y selecciona OpenCode desde `avt install ai` para usar el binario
@@ -146,8 +151,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.4.0 -m "Avant Termux v0.4.0"
-git push origin v0.4.0
+git tag -a v0.4.1 -m "Avant Termux v0.4.1"
+git push origin v0.4.1
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes

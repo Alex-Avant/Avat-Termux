@@ -388,7 +388,11 @@ selection="$(avt_select_items "${ROOT_DIR}/registry/ai.json" npm_global ai true)
 [[ "$(printf '%s\n' "$selection" | wc -l)" == "2" ]] || fail "explicit selection did not include all npm AI CLIs"
 opencode_selection="$(avt_select_items "${ROOT_DIR}/registry/ai.json" termux_bin ai true)"
 [[ "$opencode_selection" == "opencode" ]] || fail "OpenCode should be routed through the Termux binary installer"
-pass "non-interactive selection requires explicit --yes"
+unified_selection="$(avt_select_group_items "${ROOT_DIR}/registry/ai.json" "Herramientas IA" true)"
+[[ "$(printf '%s\n' "$unified_selection" | wc -l)" == "3" ]] || fail "AI tools should appear in one unified selection"
+grep -Fq $'termux_bin\topencode' <<< "$unified_selection" || fail "OpenCode lost its Termux binary type"
+grep -Fq $'npm_global\t@anthropic-ai/claude-code' <<< "$unified_selection" || fail "Claude Code lost its NPM type"
+pass "non-interactive selection requires explicit --yes and unifies AI tools"
 
 avt_glibc_ensure() { fail "glibc was prepared although nothing was selected"; }
 empty_registry_root="${TEMP_DIR}/empty-registry-root"
@@ -405,6 +409,63 @@ if grep -q 'finalizada' "${TEMP_DIR}/empty-install.out"; then
   fail "empty install should not claim a successful package installation"
 fi
 pass "empty selections do not trigger glibc or package installation"
+
+pkg_failure_root="${TEMP_DIR}/pkg-failure-root"
+mkdir -p "${pkg_failure_root}/registry"
+jq -n '{description:"pkg failure fixture",pkg:[{name:"example-pkg",desc:".example"}],tur_pkg:[],termux_bin:[],npm_global:[]}' > "${pkg_failure_root}/registry/failure.json"
+(
+  export AVT_ROOT="$pkg_failure_root"
+  pkg() {
+    if [[ "${1:-}" == "update" ]]; then return 1; fi
+    printf 'unexpected package install\n'
+    return 1
+  }
+  if AVT_DISABLE_GUM=1 cmd_install --yes failure >"${TEMP_DIR}/pkg-update-fail.out" 2>&1; then
+    fail "install continued after pkg update failed"
+  fi
+  grep -q 'termux-change-repo' "${TEMP_DIR}/pkg-update-fail.out" || fail "pkg failure did not explain how to change mirrors"
+  if grep -q 'Instalando vía pkg' "${TEMP_DIR}/pkg-update-fail.out"; then
+    fail "pkg install was attempted after update failed"
+  fi
+  if grep -q 'finalizada' "${TEMP_DIR}/pkg-update-fail.out"; then
+    fail "failed pkg update reported success"
+  fi
+) || fail "pkg update failure fixture failed"
+pass "pkg update failure stops installation with actionable mirror guidance"
+
+pkg_failure_install_root="${TEMP_DIR}/pkg-install-failure-root"
+mkdir -p "${pkg_failure_install_root}/registry"
+cp "${pkg_failure_root}/registry/failure.json" "${pkg_failure_install_root}/registry/failure.json"
+(
+  export AVT_ROOT="$pkg_failure_install_root"
+  pkg() {
+    if [[ "${1:-}" == "update" ]]; then return 0; fi
+    return 1
+  }
+  if AVT_DISABLE_GUM=1 cmd_install --yes failure >"${TEMP_DIR}/pkg-install-fail.out" 2>&1; then
+    fail "pkg install failure was reported as success"
+  fi
+  grep -q 'Falló la instalación de paquetes' "${TEMP_DIR}/pkg-install-fail.out" || fail "pkg install failure message missing"
+  if grep -q 'finalizada' "${TEMP_DIR}/pkg-install-fail.out"; then
+    fail "failed pkg install reported success"
+  fi
+) || fail "pkg install failure fixture failed"
+
+pkg_refresh_root="${TEMP_DIR}/pkg-refresh-root"
+mkdir -p "${pkg_refresh_root}/registry"
+jq -n '{description:"pkg refresh fixture",pkg:[{name:"first-pkg",desc:"first"},{name:"second-pkg",desc:"second"}],tur_pkg:[],termux_bin:[],npm_global:[]}' > "${pkg_refresh_root}/registry/refresh.json"
+export AVT_TEST_PKG_LOG="${TEMP_DIR}/pkg-refresh.log"
+(
+  export AVT_ROOT="$pkg_refresh_root"
+  pkg() {
+    printf '%s\n' "$*" >> "$AVT_TEST_PKG_LOG"
+    return 0
+  }
+  AVT_DISABLE_GUM=1 cmd_install --yes refresh >/dev/null 2>&1
+) || fail "pkg refresh fixture failed"
+refresh_count="$(awk '$0 == "update -y" {count++} END {print count+0}' "$AVT_TEST_PKG_LOG")"
+[[ "$refresh_count" == "1" ]] || fail "pkg repositories were refreshed more than once"
+pass "pkg install failures are explicit and repositories are refreshed once"
 
 if AVT_DISABLE_GUM=1 avt_secrets_set TEST_TOKEN should-not-be-accepted >/dev/null 2>&1; then
   fail "secret value accepted as a command argument"

@@ -5,6 +5,18 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [0.4.1] - 2026-12-13
+
+### Added
+- A single package selector for every installation group, including all AI
+  agents in one list with their installation source shown as a label.
+
+### Fixed
+- Repository refresh now runs once and stops installation with actionable
+  mirror guidance when `pkg update` fails.
+- Package and NPM installation failures are reported explicitly instead of
+  claiming that the installation finished successfully.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

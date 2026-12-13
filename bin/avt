@@ -51,6 +51,70 @@ avt_select_items() {
   fi
 }
 
+# Unifica todos los tipos de paquetes del manifiesto en una sola selección.
+avt_select_group_items() {
+  local manifest="$1"
+  local label="$2"
+  local assume_yes="${3:-false}"
+  local records_text record field name desc source_label display selected answer
+  local -a records=() entries=()
+
+  if ! records_text="$(jq -r '
+    def source_label($field):
+      if $field == "pkg" then "pkg"
+      elif $field == "tur_pkg" then "TUR"
+      elif $field == "termux_bin" then "Termux"
+      elif $field == "npm_global" then "NPM"
+      else $field end;
+    ["pkg", "tur_pkg", "termux_bin", "npm_global"][] as $field
+    | .[$field][]? | [$field, .name, .desc, source_label($field)] | @tsv
+  ' "$manifest")"; then
+    avt_err "No se pudo leer el manifiesto: ${manifest}"
+    return 1
+  fi
+  [[ -n "$records_text" ]] || return 0
+  mapfile -t records <<< "$records_text"
+
+  if [[ "$assume_yes" == "true" ]]; then
+    for record in "${records[@]}"; do
+      IFS=$'\t' read -r field name _ <<< "$record"
+      printf '%s\t%s\n' "$field" "$name"
+    done
+    return 0
+  fi
+
+  if ! avt_has_tty; then
+    avt_err "No hay selección interactiva disponible para [${label}]. Usa --yes para instalar todo explícitamente."
+    return 1
+  fi
+
+  if ! avt_has gum; then
+    for record in "${records[@]}"; do
+      IFS=$'\t' read -r field name desc source_label <<< "$record"
+      if IFS= read -r -p "¿Instalar ${name} — ${desc} [${source_label}]? [y/N] " answer </dev/tty \
+        && [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        printf '%s\t%s\n' "$field" "$name"
+      fi
+    done
+    return 0
+  fi
+
+  avt_info "${label} (Tab o Ctrl+Espacio para marcar; Enter para confirmar):" >&2
+  for record in "${records[@]}"; do
+    IFS=$'\t' read -r field name desc source_label <<< "$record"
+    entries+=("${name} — ${desc} [${source_label}]")
+  done
+
+  selected="$(printf '%s\n' "${entries[@]}" | gum choose --no-limit || true)"
+  for record in "${records[@]}"; do
+    IFS=$'\t' read -r field name desc source_label <<< "$record"
+    display="${name} — ${desc} [${source_label}]"
+    if grep -Fqx -- "$display" <<< "$selected"; then
+      printf '%s\t%s\n' "$field" "$name"
+    fi
+  done
+}
+
 cmd_install() {
   local group="dev"
   local assume_yes="false"
@@ -90,28 +154,28 @@ cmd_install() {
 
   # Confirmar todas las selecciones antes de modificar el entorno.
   local -a selected_pkg=()
-  local selection
-  # 2. Paquetes nativos pkg
-  if ! selection="$(avt_select_items "$manifest" "pkg" "Paquetes pkg de [${group}]" "$assume_yes")"; then return 1; fi
-  mapfile -t selected_pkg <<< "$selection"
-  (( ${#selected_pkg[@]} == 1 )) && [[ -z "${selected_pkg[0]}" ]] && selected_pkg=()
-
   local -a selected_tur=()
-  # 3. Paquetes de Termux User Repository (tur-repo)
-  if ! selection="$(avt_select_items "$manifest" "tur_pkg" "Paquetes TUR de [${group}]" "$assume_yes")"; then return 1; fi
-  mapfile -t selected_tur <<< "$selection"
-  (( ${#selected_tur[@]} == 1 )) && [[ -z "${selected_tur[0]}" ]] && selected_tur=()
-
   local -a selected_termux_bin=()
-  if ! selection="$(avt_select_items "$manifest" "termux_bin" "Binarios con compatibilidad Termux de [${group}]" "$assume_yes")"; then return 1; fi
-  mapfile -t selected_termux_bin <<< "$selection"
-  (( ${#selected_termux_bin[@]} == 1 )) && [[ -z "${selected_termux_bin[0]}" ]] && selected_termux_bin=()
-
   local -a selected_npm=()
-  # 4. Paquetes globales npm
-  if ! selection="$(avt_select_items "$manifest" "npm_global" "Herramientas Node/npm de [${group}]" "$assume_yes")"; then return 1; fi
-  mapfile -t selected_npm <<< "$selection"
-  (( ${#selected_npm[@]} == 1 )) && [[ -z "${selected_npm[0]}" ]] && selected_npm=()
+  local selection record field name
+
+  if ! selection="$(avt_select_group_items "$manifest" "Herramientas de [${group}]" "$assume_yes")"; then return 1; fi
+  if [[ -n "$selection" ]]; then
+    while IFS=$'\t' read -r field name; do
+      [[ -n "$field" ]] || continue
+      case "$field" in
+        pkg)          selected_pkg+=("$name") ;;
+        tur_pkg)      selected_tur+=("$name") ;;
+        termux_bin)   selected_termux_bin+=("$name") ;;
+        npm_global)   selected_npm+=("$name") ;;
+        *)
+          avt_err "Fuente desconocida en el manifiesto: ${field}"
+          return 1
+          ;;
+      esac
+    done <<< "$selection"
+  fi
+
   if (( ${#selected_npm[@]} > 0 )); then
     if ! avt_has npm; then
       avt_err "Node.js/npm no está instalado. Ejecuta primero: avt install dev"
@@ -139,6 +203,18 @@ cmd_install() {
     return 0
   fi
 
+  if (( ${#selected_pkg[@]} > 0 || ${#selected_tur[@]} > 0 || ${#selected_termux_bin[@]} > 0 )); then
+    if ! avt_has pkg; then
+      avt_err "No se encontró pkg; este grupo requiere Termux."
+      return 1
+    fi
+    avt_info "Verificando repositorios de Termux..."
+    if ! pkg update -y; then
+      avt_err "No se pudieron actualizar los repositorios. Revisa tu conexión y ejecuta termux-change-repo para elegir otro mirror."
+      return 1
+    fi
+  fi
+
   # 1. Preparar glibc si el manifiesto lo requiere
   if { [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] || (( ${#selected_termux_bin[@]} > 0 )); } && (( selected_count > 0 )); then
     avt_glibc_ensure
@@ -146,17 +222,24 @@ cmd_install() {
 
   if (( ${#selected_pkg[@]} > 0 )); then
     avt_info "Instalando vía pkg: ${selected_pkg[*]}"
-    pkg update -y
-    pkg install -y "${selected_pkg[@]}"
+    if ! pkg install -y "${selected_pkg[@]}"; then
+      avt_err "Falló la instalación de paquetes: ${selected_pkg[*]}"
+      return 1
+    fi
   fi
 
   if (( ${#selected_tur[@]} > 0 )); then
     if ! dpkg -s tur-repo >/dev/null 2>&1; then
       avt_info "Habilitando tur-repo..."
-      pkg install -y tur-repo
+      if ! pkg install -y tur-repo; then
+        avt_err "No se pudo habilitar tur-repo."
+        return 1
+      fi
     fi
-    pkg update -y
-    pkg install -y "${selected_tur[@]}"
+    if ! pkg install -y "${selected_tur[@]}"; then
+      avt_err "Falló la instalación de paquetes TUR: ${selected_tur[*]}"
+      return 1
+    fi
   fi
 
   local selected_binary
@@ -166,7 +249,10 @@ cmd_install() {
 
   if (( ${#selected_npm[@]} > 0 )); then
     avt_info "Instalando vía npm -g: ${selected_npm[*]}"
-    npm install -g "${selected_npm[@]}"
+    if ! npm install -g "${selected_npm[@]}"; then
+      avt_err "Falló la instalación de paquetes NPM: ${selected_npm[*]}"
+      return 1
+    fi
   fi
 
   # Optimizar heap de Node automáticamente si Node está disponible
