@@ -135,7 +135,7 @@ cmd_install() {
   fi
 
   # Optimizar heap de Node automáticamente si Node está disponible
-  if (( selected_count > 0 )) && avt_has node; then
+  if [[ "$group" == "dev" || "$group" == "ai" ]] && (( selected_count > 0 )) && avt_has node; then
     local heap_mb
     heap_mb="$(avt_calc_node_ram_mb)"
     avt_env_inject "runtime" "export NODE_OPTIONS=\"--max-old-space-size=${heap_mb}\""
@@ -194,6 +194,8 @@ cmd_tui() {
     "init         — Crear proyecto Node/TS con pnpm + AGENTS.md" \
     "install dev  — Instalar stack base (Node, Neovim, gh, Zsh)" \
     "install ai   — Instalar agentes IA + soporte glibc/proot" \
+    "install python — Instalar Python + uv (opcional)" \
+    "install terminal — Instalar utilidades CLI opcionales" \
     "secrets      — Gestionar API keys de forma segura" \
     "doctor       — Diagnosticar Termux, RAM y runtime" \
     "salir")"
@@ -202,6 +204,8 @@ cmd_tui() {
     init*)          avt_init_run ;;
     "install dev"*) cmd_install "dev" ;;
     "install ai"*)  cmd_install "ai" ;;
+    "install python"*) cmd_install "python" ;;
+    "install terminal"*) cmd_install "terminal" ;;
     secrets*)       cmd_secrets ;;
     doctor*)        cmd_doctor ;;
     *)              exit 0 ;;
@@ -214,9 +218,9 @@ Avant Termux (avt) v${AVT_VERSION}
 
 Uso:
   avt                             Abre el menú interactivo táctil
-  avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web) + AGENTS.md
+  avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
-  avt install [--yes] dev|ai      Instala herramientas desde registry/*.json
+  avt install [--yes] GRUPO       Instala dev, ai, python o terminal desde registry/
   avt secrets [set|list]          Gestiona API keys con permisos chmod 600
   avt doctor                      Audita Termux, RAM, glibc y herramientas
   avt version                     Muestra la versión instalada

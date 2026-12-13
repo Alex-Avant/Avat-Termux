@@ -26,10 +26,14 @@ pass "bash syntax checks"
 
 jq -e . "${ROOT_DIR}/registry/dev.json" >/dev/null
 jq -e . "${ROOT_DIR}/registry/ai.json" >/dev/null
+jq -e . "${ROOT_DIR}/registry/python.json" >/dev/null
+jq -e . "${ROOT_DIR}/registry/terminal.json" >/dev/null
 if jq -e '.tur_pkg[]? | select(.name == "ollama")' "${ROOT_DIR}/registry/ai.json" >/dev/null; then
   fail "Ollama should not be in the AI registry yet"
 fi
-pass "registry JSON and Ollama exclusion"
+jq -e '.pkg | any(.name == "python") and any(.name == "uv")' "${ROOT_DIR}/registry/python.json" >/dev/null || fail "Python profile should contain python and uv"
+jq -e '.pkg | any(.name == "eza") and any(.name == "starship") and any(.name == "lazygit") and any(.name == "direnv")' "${ROOT_DIR}/registry/terminal.json" >/dev/null || fail "terminal profile is incomplete"
+pass "registry JSON, optional profiles, and Ollama exclusion"
 
 git -C "$ROOT_DIR" check-ignore -q --no-index .env.production || fail "root ignore misses .env.production"
 git -C "$ROOT_DIR" check-ignore -q --no-index .npmrc || fail "root ignore misses .npmrc"
@@ -92,6 +96,41 @@ if git -C "$new_project" check-ignore -q --no-index .env.example; then
   fail "generated ignore should allow .env.example"
 fi
 pass "project defaults preserve existing config and configure pnpm 11 correctly"
+
+python_project="${TEMP_DIR}/sample-python"
+(
+  cd "$TEMP_DIR"
+  avt_has() {
+    case "$1" in
+      python|uv|git) return 0 ;;
+      node|pnpm) return 1 ;;
+      *) command -v "$1" >/dev/null 2>&1 ;;
+    esac
+  }
+  uv() {
+    if [[ "$1" != "sync" ]]; then
+      touch "${TEMP_DIR}/unexpected-uv-command"
+      return 1
+    fi
+    [[ "$*" == *"--offline"* && "$*" == *"--python"* ]] || return 1
+    touch uv.lock
+  }
+  avt_init_run sample-python py-cli
+) >/dev/null
+[[ -f "${python_project}/pyproject.toml" ]] || fail "py-cli did not generate pyproject.toml"
+grep -q '^package = false$' "${python_project}/pyproject.toml" || fail "py-cli project should not require packaging"
+grep -q '^python-downloads = "never"$' "${python_project}/pyproject.toml" || fail "py-cli should prevent managed Python downloads"
+[[ -f "${python_project}/uv.lock" ]] || fail "py-cli did not create its lockfile"
+[[ -f "${python_project}/main.py" && -f "${python_project}/AGENTS.md" ]] || fail "py-cli project files are missing"
+[[ ! -e "${TEMP_DIR}/unexpected-uv-command" ]] || fail "README content was executed during project generation"
+grep -q 'uv run main.py' "${python_project}/README.md" || fail "py-cli README command is missing"
+grep -q 'Python de Termux + uv' "${python_project}/AGENTS.md" || fail "py-cli should use the Python agent instructions"
+[[ ! -e "${python_project}/pnpm-workspace.yaml" ]] || fail "py-cli should not generate pnpm configuration"
+if command -v python >/dev/null 2>&1 && python -c 'import tomllib' >/dev/null 2>&1; then
+  python -m py_compile "${python_project}/main.py"
+  python -c 'import pathlib, sys, tomllib; p = tomllib.loads(pathlib.Path(sys.argv[1]).read_text()); assert p["project"]["name"] == "sample-python"; assert p["tool"]["uv"]["python-downloads"] == "never"' "${python_project}/pyproject.toml"
+fi
+pass "py-cli uses system Python, uv, and Python-specific agent instructions without Node/pnpm"
 
 agents_project="${TEMP_DIR}/agents-project"
 mkdir -p "$agents_project"

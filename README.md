@@ -15,23 +15,21 @@ El instalador instala `git`, `jq`, `curl`, `gum` y `fzf` como herramientas base.
 ## Instalación desde un checkout local
 
 ```bash
-git clone <url-del-repositorio> avant-termux
-cd avant-termux
+git clone https://github.com/Alex-Avant/Avat-Termux.git
+cd Avat-Termux
 bash install.sh
 ```
 
-Cuando se configure el repositorio público, se podrá instalar con este patrón,
-reemplazando `OWNER` en ambas URL:
+También se puede instalar mediante `curl | bash`:
 
 ```bash
-export AVT_REPO_URL="https://github.com/OWNER/avant-termux.git"
-curl -fsSL "https://raw.githubusercontent.com/OWNER/avant-termux/main/install.sh" | bash
+export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
+curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/main/install.sh" | bash
 ```
 
 El instalador bootstrap clona el repositorio en
 `~/.local/share/avant-termux` y ejecuta el instalador local. Ejecuta `curl | bash`
-solo si confías en el repositorio y has revisado el instalador. Falta configurar
-la URL pública del proyecto.
+solo si confías en el repositorio y has revisado el instalador.
 
 ## Comandos
 
@@ -40,10 +38,13 @@ avt                         Abrir el menú interactivo
 avt doctor                  Revisar Termux, RAM y herramientas instaladas
 avt install dev             Seleccionar e instalar herramientas de desarrollo
 avt install ai              Seleccionar e instalar agentes de código IA
+avt install python          Instalar Python + uv (opcional)
+avt install terminal        Instalar utilidades CLI opcionales
 avt install --yes dev       Instalar explícitamente todo un grupo
 avt secrets set [NOMBRE]    Guardar una clave sin pasar su valor como argumento
 avt secrets list            Listar nombres de claves (valores enmascarados)
 avt init [NOMBRE] [PLANTILLA] Crear un proyecto
+avt init demo py-cli        Crear una app Python con uv
 avt init --agents-only      Añadir AGENTS.md al proyecto actual
 avt init --agents-only --force Reemplazarlo con copia de seguridad
 avt version                 Mostrar la versión
@@ -52,9 +53,23 @@ avt version                 Mostrar la versión
 Sin `gum`, la instalación pregunta por cada paquete desde una terminal. En una
 sesión no interactiva se detiene, salvo que se indique `--yes` explícitamente.
 
-Plantillas disponibles: `node-ts`, `node-api` y `next-web`. Los proyectos usan
-pnpm, límites conservadores de concurrencia e incluyen un `AGENTS.md` adaptado a
-las restricciones de Termux.
+Plantillas disponibles: `node-ts`, `node-api`, `next-web` y `py-cli`. Las
+plantillas Node usan pnpm y límites conservadores de concurrencia; `py-cli` usa
+Python del sistema y uv, sin dependencias externas. Cada una incluye un
+`AGENTS.md` adaptado a su stack y a las restricciones de Termux.
+
+El grupo `terminal` instala opcionalmente eza, Starship, lazygit y direnv. La
+instalación no altera archivos de configuración de shell; direnv y Starship
+requieren activación/configuración manual.
+
+El grupo `python` instala Python y uv desde los repositorios de Termux. La
+plantilla `py-cli` utiliza el intérprete Python del sistema, crea un `uv.lock`
+y desactiva la descarga automática de intérpretes. Para ejecutar el ejemplo:
+
+```bash
+cd demo
+uv run main.py
+```
 
 El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. Ollama está excluido
 por ahora.

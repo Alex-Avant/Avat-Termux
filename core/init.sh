@@ -6,7 +6,7 @@ avt_render_agents_md() {
   local target_dir="$1"
   local project_name="$2"
   local stack_label="$3"
-  local template_file="${AVT_ROOT}/prompts/AGENTS.base.md"
+  local template_file="${4:-${AVT_ROOT}/prompts/AGENTS.base.md}"
   local output_file="${target_dir}/AGENTS.md"
 
   if [[ ! -f "$template_file" ]]; then
@@ -30,6 +30,7 @@ avt_render_agents_md() {
 
 avt_write_common_files() {
   local target_dir="$1"
+  local include_pnpm_config="${2:-true}"
 
   if [[ ! -e "${target_dir}/.gitignore" ]]; then
     cat > "${target_dir}/.gitignore" <<'EOF'
@@ -42,6 +43,13 @@ coverage/
 .vercel/
 .pnpm-store/
 *.tsbuildinfo
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .env
 .env.*
 !.env.example
@@ -54,12 +62,62 @@ EOF
   fi
 
   # pnpm 11 no lee opciones generales desde .npmrc.
-  if [[ ! -e "${target_dir}/pnpm-workspace.yaml" ]]; then
+  if [[ "$include_pnpm_config" == "true" && ! -e "${target_dir}/pnpm-workspace.yaml" ]]; then
     cat > "${target_dir}/pnpm-workspace.yaml" <<'EOF'
 networkConcurrency: 4
 childConcurrency: 2
 EOF
   fi
+}
+
+avt_scaffold_python_cli() {
+  local target_dir="$1"
+  local project_name="$2"
+
+  mkdir -p "$target_dir"
+  avt_write_common_files "$target_dir" false
+
+  cat > "${target_dir}/pyproject.toml" <<EOF
+[project]
+name = "${project_name}"
+version = "0.1.0"
+description = "Aplicación Python para Termux"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+python-downloads = "never"
+EOF
+
+  printf '# %s\n\n' "$project_name" > "${target_dir}/README.md"
+  cat >> "${target_dir}/README.md" <<'EOF'
+Aplicación Python para Termux. Usa el intérprete Python del sistema y uv para
+sincronizar el entorno local.
+
+```bash
+uv run main.py
+```
+EOF
+
+  cat > "${target_dir}/main.py" <<EOF
+import platform
+
+
+def main() -> None:
+    print(f"${project_name} listo con Python {platform.python_version()} ({platform.machine()})")
+
+
+if __name__ == "__main__":
+    main()
+EOF
+
+  avt_render_agents_md \
+    "$target_dir" \
+    "$project_name" \
+    "Python de Termux + uv (aplicación sin empaquetar)" \
+    "${AVT_ROOT}/prompts/AGENTS.python.base.md"
 }
 
 avt_scaffold_node_ts() {
@@ -260,13 +318,8 @@ avt_init_run() {
 
   # Alerta si el usuario está en /sdcard o ~/storage (rompe symlinks de pnpm)
   if [[ "$PWD" == /sdcard* || "$PWD" == */storage/* ]]; then
-    avt_warn "Estás en almacenamiento compartido de Android (${PWD})."
-    avt_warn "pnpm requiere symlinks de Linux; se recomienda crear proyectos dentro de ~/projects."
-  fi
-
-  if ! avt_has node || ! avt_has pnpm; then
-    avt_err "Se requieren Node.js y pnpm. Ejecuta primero: avt install dev"
-    return 1
+    avt_warn "Estás en almacenamiento compartido de Android (${PWD}), con limitaciones de permisos y enlaces simbólicos."
+    avt_warn "Se recomienda crear proyectos dentro de ~/projects."
   fi
 
   local project_name="${1:-}"
@@ -297,12 +350,32 @@ avt_init_run() {
       choice="$(gum choose \
         "node-ts   — Node.js + TypeScript CLI/App ligera (tsx + pnpm)" \
         "node-api  — API REST TypeScript con Hono (cero binarios nativos)" \
-        "next-web  — Next.js + Tailwind + TS optimizado (--webpack)")"
+        "next-web  — Next.js + Tailwind + TS optimizado (--webpack)" \
+        "py-cli    — Aplicación Python mínima con uv")"
       template="${choice%% *}"
     else
       template="node-ts"
     fi
   fi
+
+  case "$template" in
+    node-ts|node-api|next-web)
+      if ! avt_has node || ! avt_has pnpm; then
+        avt_err "La plantilla ${template} requiere Node.js y pnpm. Ejecuta primero: avt install dev"
+        return 1
+      fi
+      ;;
+    py-cli)
+      if ! avt_has python || ! avt_has uv; then
+        avt_err "La plantilla py-cli requiere Python y uv. Ejecuta primero: avt install python"
+        return 1
+      fi
+      ;;
+    *)
+      avt_err "Plantilla desconocida: '${template}'. Opciones: node-ts | node-api | next-web | py-cli"
+      return 1
+      ;;
+  esac
 
   case "$template" in
     node-ts)
@@ -316,9 +389,12 @@ avt_init_run() {
     next-web)
       avt_scaffold_next_web "$target_dir" "$project_name"
       ;;
-    *)
-      avt_err "Plantilla desconocida: '${template}'. Opciones: node-ts | node-api | next-web"
-      return 1
+    py-cli)
+      avt_scaffold_python_cli "$target_dir" "$project_name"
+      (
+        cd "$target_dir"
+        uv sync --offline --python "$(command -v python)"
+      )
       ;;
   esac
 
@@ -332,5 +408,9 @@ avt_init_run() {
   fi
 
   avt_ok "Proyecto '${project_name}' listo en ${target_dir}"
-  printf '  Siguiente paso:\n    cd %s && pnpm dev\n' "$project_name"
+  if [[ "$template" == "py-cli" ]]; then
+    printf '  Siguiente paso:\n    cd %s && uv run main.py\n' "$project_name"
+  else
+    printf '  Siguiente paso:\n    cd %s && pnpm dev\n' "$project_name"
+  fi
 }

@@ -136,4 +136,12 @@ avt_doctor() {
       avt_warn "$tool no instalado"
     fi
   done
+
+  for tool in python uv; do
+    if avt_has "$tool"; then
+      avt_ok "$tool disponible (perfil Python opcional)"
+    else
+      avt_info "$tool no instalado (opcional: avt install python)"
+    fi
+  done
 }

@@ -1,0 +1,12 @@
+{
+  "group": "terminal",
+  "description": "Herramientas modernas opcionales para la terminal",
+  "pkg": [
+    { "name": "eza", "desc": "Listados de archivos con metadatos y colores" },
+    { "name": "starship", "desc": "Prompt multiplataforma configurable" },
+    { "name": "lazygit", "desc": "Interfaz TUI para operaciones Git" },
+    { "name": "direnv", "desc": "Carga de variables de entorno por directorio" }
+  ],
+  "tur_pkg": [],
+  "npm_global": []
+}

@@ -1,0 +1,10 @@
+{
+  "group": "python",
+  "description": "Python del sistema Termux y gestor uv para proyectos aislados",
+  "pkg": [
+    { "name": "python", "desc": "Intérprete Python mantenido para Termux" },
+    { "name": "uv", "desc": "Gestor de proyectos, entornos y dependencias Python" }
+  ],
+  "tur_pkg": [],
+  "npm_global": []
+}
