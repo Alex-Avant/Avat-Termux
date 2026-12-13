@@ -27,12 +27,15 @@ pass "bash syntax checks"
 jq -e . "${ROOT_DIR}/registry/dev.json" >/dev/null
 jq -e . "${ROOT_DIR}/registry/ai.json" >/dev/null
 jq -e . "${ROOT_DIR}/registry/python.json" >/dev/null
+jq -e . "${ROOT_DIR}/registry/shell.json" >/dev/null
 jq -e . "${ROOT_DIR}/registry/terminal.json" >/dev/null
 if jq -e '.tur_pkg[]? | select(.name == "ollama")' "${ROOT_DIR}/registry/ai.json" >/dev/null; then
   fail "Ollama should not be in the AI registry yet"
 fi
 jq -e '.pkg | any(.name == "python") and any(.name == "uv")' "${ROOT_DIR}/registry/python.json" >/dev/null || fail "Python profile should contain python and uv"
+jq -e '.pkg | any(.name == "zsh") and any(.name == "git")' "${ROOT_DIR}/registry/shell.json" >/dev/null || fail "shell profile should contain zsh and git"
 jq -e '.pkg | any(.name == "eza") and any(.name == "starship") and any(.name == "lazygit") and any(.name == "direnv")' "${ROOT_DIR}/registry/terminal.json" >/dev/null || fail "terminal profile is incomplete"
+grep -Fq 'Tab o Ctrl+Espacio para marcar' "${ROOT_DIR}/bin/avt" || fail "Gum multi-select instructions should match its keys"
 pass "registry JSON, optional profiles, and Ollama exclusion"
 
 version="$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")"
@@ -182,6 +185,58 @@ AVT_ROOT="$previous_root"
 grep -q 'v0.2.0 a v0.2.1' "${TEMP_DIR}/update-managed.out" || fail "self-update version report is missing"
 pass "self-update checks managed clean installs and updates to the latest stable tag"
 
+if command -v zsh >/dev/null 2>&1; then
+  shell_rc="${HOME}/.zshrc"
+  banner_file="${AVT_CONFIG_DIR}/banner.zsh"
+  omz_dir="${HOME}/.oh-my-zsh"
+  theme_dir="${omz_dir}/custom/themes/powerlevel10k"
+  mkdir -p "${theme_dir}"
+  printf '# Fake Oh My Zsh for an isolated test\n' > "${omz_dir}/oh-my-zsh.sh"
+  printf '# Fake P10k theme for an isolated test\n' > "${theme_dir}/powerlevel10k.zsh-theme"
+  cat > "$shell_rc" <<'EOF'
+# Enable Powerlevel10k instant prompt.
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_THEME="robbyrussell"
+plugins=(git)
+source "$ZSH/oh-my-zsh.sh"
+[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+EOF
+  cp "$shell_rc" "${TEMP_DIR}/zshrc-original"
+  avt_shell_setup >/dev/null 2>&1 || fail "shell setup failed in isolated HOME"
+  zsh -n "$shell_rc" || fail "generated .zshrc has invalid Zsh syntax"
+  zsh -n "$banner_file" || fail "Avant banner has invalid Zsh syntax"
+  grep -q 'ZSH_THEME="powerlevel10k/powerlevel10k"' "$shell_rc" || fail "shell setup did not select Powerlevel10k"
+  grep -q 'AVANT TERMUX' "$banner_file" || fail "custom banner was not generated"
+  [[ "$(awk '/avt:shell-banner >>>/ {print NR; exit}' "$shell_rc")" -lt "$(awk '/Enable Powerlevel10k instant prompt/ {print NR; exit}' "$shell_rc")" ]] || fail "banner should run before the P10k instant-prompt block"
+  cp "$shell_rc" "${TEMP_DIR}/zshrc-after-shell-setup"
+  avt_shell_setup >/dev/null 2>&1 || fail "repeated shell setup was not idempotent"
+  [[ "$(awk '/avt:shell-banner >>>/ {count++} END {print count+0}' "$shell_rc")" == "1" ]] || fail "shell setup duplicated the banner block"
+  cmp -s "$shell_rc" "${TEMP_DIR}/zshrc-after-shell-setup" || fail "repeated shell setup changed .zshrc"
+  avt_shell_restore >/dev/null || fail "shell restore failed"
+  if ! cmp -s "$shell_rc" "${TEMP_DIR}/zshrc-original"; then
+    diff -u "${TEMP_DIR}/zshrc-original" "$shell_rc" >&2 || true
+    fail "shell restore did not restore the original .zshrc"
+  fi
+
+  mkdir -p "${HOME}/.termux"
+  printf 'old-font-fixture\n' > "${HOME}/.termux/font.ttf"
+  cmd_shell font install >/dev/null
+  cmp -s "${HOME}/.termux/font.ttf" "${ROOT_DIR}/assets/fonts/MesloLGS NF Regular.ttf" || fail "bundled font was not installed"
+  avt_shell_font_restore >/dev/null || fail "font restore failed"
+  [[ "$(<"${HOME}/.termux/font.ttf")" == 'old-font-fixture' ]] || fail "font restore did not recover the previous file"
+  pass "Zsh setup, banner, Powerlevel10k, backup/restore, and font management"
+else
+  pass "Zsh integration checks skipped because zsh is not installed"
+fi
+
+[[ -s "${ROOT_DIR}/assets/fonts/MesloLGS NF Regular.ttf" ]] || fail "bundled Nerd Font is missing"
+[[ -f "${ROOT_DIR}/assets/fonts/LICENSE.txt" ]] || fail "bundled font license is missing"
+grep -q 'Apache License, Version 2.0' "${ROOT_DIR}/assets/fonts/LICENSE.txt" || fail "bundled font license does not identify Apache-2.0"
+if command -v python >/dev/null 2>&1; then
+  python -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes()[:4]; assert data in (b"\x00\x01\x00\x00", b"OTTO", b"ttcf")' "${ROOT_DIR}/assets/fonts/MesloLGS NF Regular.ttf"
+fi
+pass "bundled Meslo font has a recognized TrueType/OpenType signature"
+
 bootstrap_source="${TEMP_DIR}/bootstrap-source"
 bootstrap_origin="${TEMP_DIR}/bootstrap-origin.git"
 bootstrap_home="${TEMP_DIR}/bootstrap-home"
@@ -255,6 +310,10 @@ avt_select_items() { return 0; }
 avt_glibc_ensure() { fail "glibc was prepared although nothing was selected"; }
 if ! AVT_DISABLE_GUM=1 cmd_install ai >"${TEMP_DIR}/empty-install.out" 2>&1; then
   fail "an empty selection should finish without installing anything"
+fi
+grep -q 'no se instaló nada' "${TEMP_DIR}/empty-install.out" || fail "empty install should explain that nothing was installed"
+if grep -q 'finalizada' "${TEMP_DIR}/empty-install.out"; then
+  fail "empty install should not claim a successful package installation"
 fi
 pass "empty selections do not trigger glibc or package installation"
 

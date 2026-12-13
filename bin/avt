@@ -14,6 +14,8 @@ source "${AVT_ROOT}/core/glibc.sh"
 source "${AVT_ROOT}/core/init.sh"
 # shellcheck source=core/update.sh
 source "${AVT_ROOT}/core/update.sh"
+# shellcheck source=core/shell.sh
+source "${AVT_ROOT}/core/shell.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
@@ -29,7 +31,7 @@ avt_select_items() {
   if [[ "$assume_yes" == "true" ]]; then
     jq -r ".${jq_field}[]?.name" "$manifest"
   elif avt_has gum && avt_has_tty; then
-    avt_info "${label} (Espacio para marcar, Enter para confirmar):" >&2
+    avt_info "${label} (Tab o Ctrl+Espacio para marcar; Enter para confirmar):" >&2
     printf '%s\n' "${entries[@]}" | gum choose --no-limit | awk '{print $1}' || true
   else
     if ! avt_has_tty; then
@@ -58,7 +60,7 @@ cmd_install() {
     case "$arg" in
       --yes|-y) assume_yes="true" ;;
       --help|-h)
-        printf 'Uso: avt install [--yes] [dev|ai]\n'
+        printf 'Uso: avt install [--yes] GRUPO\n'
         return 0
         ;;
       -* ) avt_err "Opción desconocida para install: ${arg}"; return 2 ;;
@@ -111,6 +113,11 @@ cmd_install() {
   fi
 
   local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_npm[@]} ))
+  if (( selected_count == 0 )); then
+    avt_warn "No se seleccionó ningún paquete de [${group}]; no se instaló nada."
+    return 0
+  fi
+
   # 1. Preparar glibc si el manifiesto lo requiere
   if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] && (( selected_count > 0 )); then
     avt_glibc_ensure
@@ -173,6 +180,31 @@ cmd_secrets() {
   esac
 }
 
+cmd_shell() {
+  local action="${1:-status}"
+  shift || true
+
+  case "$action" in
+    setup)   (($# == 0)) || { avt_err "Uso: avt shell setup"; return 2; }; avt_shell_setup ;;
+    status)  (($# == 0)) || { avt_err "Uso: avt shell status"; return 2; }; avt_shell_status ;;
+    restore) (($# == 0)) || { avt_err "Uso: avt shell restore"; return 2; }; avt_shell_restore ;;
+    font)
+      local font_action="${1:-}"
+      shift || true
+      case "$font_action" in
+        install) avt_shell_font_install "$@" ;;
+        set)     avt_shell_font_set "$@" ;;
+        restore) (($# == 0)) || { avt_err "Uso: avt shell font restore"; return 2; }; avt_shell_font_restore ;;
+        *) avt_err "Uso: avt shell font [install [archivo.ttf]|set <archivo.ttf>|restore]"; return 2 ;;
+      esac
+      ;;
+    *)
+      avt_err "Uso: avt shell [status|setup|restore|font install|font set <archivo.ttf>|font restore]"
+      return 2
+      ;;
+  esac
+}
+
 cmd_doctor() {
   avt_doctor
   local glibc_mode
@@ -202,6 +234,10 @@ cmd_tui() {
     "install ai   — Instalar agentes IA + soporte glibc/proot" \
     "install python — Instalar Python + uv (opcional)" \
     "install terminal — Instalar utilidades CLI opcionales" \
+    "install shell — Instalar dependencias de Zsh" \
+    "shell setup   — Configurar Zsh, Oh My Zsh, Powerlevel10k y banner" \
+    "shell status  — Mostrar estado de Zsh y fuente" \
+    "shell font install — Instalar Nerd Font incluida" \
     "update       — Actualizar instalación administrada" \
     "secrets      — Gestionar API keys de forma segura" \
     "doctor       — Diagnosticar Termux, RAM y runtime" \
@@ -213,6 +249,10 @@ cmd_tui() {
     "install ai"*)  cmd_install "ai" ;;
     "install python"*) cmd_install "python" ;;
     "install terminal"*) cmd_install "terminal" ;;
+    "install shell"*)    cmd_install "shell" ;;
+    "shell setup"*)      cmd_shell setup ;;
+    "shell status"*)     cmd_shell status ;;
+    "shell font install"*) cmd_shell font install ;;
     update*)             avt_update_self ;;
     secrets*)       cmd_secrets ;;
     doctor*)        cmd_doctor ;;
@@ -228,7 +268,11 @@ Uso:
   avt                             Abre el menú interactivo táctil
   avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
-  avt install [--yes] GRUPO       Instala dev, ai, python o terminal desde registry/
+  avt install [--yes] GRUPO       Instala dev, ai, python, shell o terminal
+  avt shell setup|status|restore   Configura o revisa Zsh sin perder la copia previa
+  avt shell font install           Instala Meslo Nerd Font incluida
+  avt shell font set <archivo.ttf> Instala una fuente propia con respaldo
+  avt shell font restore           Restaura la fuente anterior
   avt update                      Actualiza la instalación administrada a un tag estable
   avt secrets [set|list]          Gestiona API keys con permisos chmod 600
   avt doctor                      Audita Termux, RAM, glibc y herramientas
@@ -244,6 +288,7 @@ main() {
     "")       cmd_tui ;;
     init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
+    shell)    cmd_shell "$@" ;;
     update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;
     doctor)   cmd_doctor ;;

@@ -5,6 +5,17 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [0.3.0] - 2026-12-13
+
+### Added
+- Optional Zsh setup with Oh My Zsh, Powerlevel10k, a compact Avant banner, and
+  backup/restore commands for shell configuration and Termux fonts.
+- A separate shell prerequisite profile.
+
+### Fixed
+- Corrected Gum's multi-select instructions and report empty selections instead
+  of claiming packages were installed.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

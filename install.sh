@@ -22,7 +22,7 @@ if [[ ! -f "${SCRIPT_DIR}/bin/avt" ]]; then
     exit 1
   fi
   if [[ ! "${AVT_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf '✖ Define AVT_REF con un tag estable, por ejemplo v0.2.0.\n' >&2
+    printf '✖ Define AVT_REF con un tag estable, por ejemplo v0.3.0.\n' >&2
     exit 1
   fi
 

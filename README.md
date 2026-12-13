@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.2.0"
+export AVT_REF="v0.3.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -42,9 +42,13 @@ avt doctor                  Revisar Termux, RAM y herramientas instaladas
 avt install dev             Seleccionar e instalar herramientas de desarrollo
 avt install ai              Seleccionar e instalar agentes de código IA
 avt install python          Instalar Python + uv (opcional)
+avt install shell           Instalar Zsh y completados
 avt install terminal        Instalar utilidades CLI opcionales
 avt install --yes dev       Instalar explícitamente todo un grupo
 avt update                  Actualizar Avant Termux (solo checkout administrado)
+avt shell setup             Configurar Oh My Zsh, Powerlevel10k y banner
+avt shell status            Revisar el estado de Zsh y Powerlevel10k
+avt shell restore           Restaurar la copia previa de .zshrc
 avt secrets set [NOMBRE]    Guardar una clave sin pasar su valor como argumento
 avt secrets list            Listar nombres de claves (valores enmascarados)
 avt init [NOMBRE] [PLANTILLA] Crear un proyecto
@@ -65,6 +69,18 @@ Python del sistema y uv, sin dependencias externas. Cada una incluye un
 El grupo `terminal` instala opcionalmente eza, Starship, lazygit y direnv. La
 instalación no altera archivos de configuración de shell; direnv y Starship
 requieren activación/configuración manual.
+
+El grupo `shell` instala Zsh, Git y completados. Después, `avt shell setup`
+instala Oh My Zsh/Powerlevel10k cuando faltan y configura un banner compacto.
+Antes de editar `~/.zshrc` crea una copia de seguridad; `avt shell restore`
+restaura esa copia. El comando no cambia la shell predeterminada de Termux.
+
+Powerlevel10k necesita una Nerd Font para mostrar correctamente sus símbolos.
+El proyecto incluye MesloLGS NF Regular (`Apache-2.0`, atribución en
+`assets/fonts/LICENSE.txt`): `avt shell font install` la instala y guarda una
+copia de la fuente anterior. Para usar otro archivo, ejecuta
+`avt shell font set "/ruta/a/otra-fuente.ttf"`. `avt shell font restore` recupera
+la fuente anterior. Reinicia Termux después de cambiarla.
 
 El grupo `python` instala Python y uv desde los repositorios de Termux. La
 plantilla `py-cli` utiliza el intérprete Python del sistema, crea un `uv.lock`
@@ -104,12 +120,12 @@ esté disponible (`pkg install shellcheck`).
 
 La versión activa está en `VERSION`; debe coincidir con el tag `vMAJOR.MINOR.PATCH`.
 El workflow corre al subir el tag; crea la GitHub Release cuando los checks pasen.
-Para la release inicial:
+Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.2.0 -m "Avant Termux v0.2.0"
-git push origin v0.2.0
+git tag -a v0.3.0 -m "Avant Termux v0.3.0"
+git push origin v0.3.0
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes

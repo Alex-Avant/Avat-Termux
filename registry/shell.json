@@ -1,0 +1,11 @@
+{
+  "group": "shell",
+  "description": "Dependencias para Zsh y su personalización opcional",
+  "pkg": [
+    { "name": "zsh", "desc": "Shell interactiva Zsh" },
+    { "name": "git", "desc": "Descargar Oh My Zsh y Powerlevel10k" },
+    { "name": "zsh-completions", "desc": "Completado adicional para Zsh" }
+  ],
+  "tur_pkg": [],
+  "npm_global": []
+}
