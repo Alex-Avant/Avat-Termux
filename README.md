@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.4.1"
+export AVT_REF="v0.5.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -46,6 +46,10 @@ avt install python          Instalar Python + uv (opcional)
 avt install shell           Instalar Zsh y completados
 avt install terminal        Instalar utilidades CLI opcionales
 avt install --yes dev       Instalar explícitamente todo un grupo
+avt list [grupo]            Mostrar herramientas, origen y estado
+avt upgrade --system [--yes] Actualizar todos los paquetes de Termux
+avt upgrade [--yes] NOMBRE... Actualizar herramientas NPM/OpenCode gestionadas
+avt uninstall [--yes] [grupo] [NOMBRE...] Desinstalar herramientas gestionadas
 avt update                  Actualizar Avant Termux (solo checkout administrado)
 avt shell setup             Configurar Oh My Zsh, Powerlevel10k y banner
 avt shell status            Revisar el estado de Zsh y Powerlevel10k
@@ -102,6 +106,23 @@ el binario Linux ARM64 oficial fijado en el manifiesto y verificado por SHA-256,
 ejecutado mediante glibc-runner. Es una ruta de compatibilidad de Avant: upstream
 no declara Android como plataforma soportada. Ollama está excluido por ahora.
 
+## Gestión del entorno
+
+`avt list [grupo]` muestra las herramientas de los manifiestos, distinguiendo
+las instaladas por Avant de las detectadas en el sistema. El registro se guarda
+en `~/.config/avant/installed.json` y solo se actualiza después de una
+instalación correcta.
+
+Termux usa lanzamiento continuo y no admite actualizaciones parciales. Para
+actualizar paquetes del sistema, ejecuta `avt upgrade --system`; el comando pide
+confirmación salvo que se use `--yes`. Para actualizar herramientas globales NPM
+u OpenCode, usa `avt upgrade NOMBRE...`.
+
+`avt uninstall` solo puede retirar herramientas registradas por Avant. Nunca
+elimina herramientas base (`git`, `jq`, `curl`, `gum`, `fzf`), dependencias en
+forma automática ni configuraciones personales. OpenCode solo se retira si el
+wrapper pertenece a Avant.
+
 ## Seguridad
 
 - Las claves se guardan en `~/.config/avant/secrets.env` con permisos `0600`.
@@ -151,8 +172,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.4.1 -m "Avant Termux v0.4.1"
-git push origin v0.4.1
+git tag -a v0.5.0 -m "Avant Termux v0.5.0"
+git push origin v0.5.0
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes

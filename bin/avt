@@ -18,6 +18,8 @@ source "${AVT_ROOT}/core/update.sh"
 source "${AVT_ROOT}/core/shell.sh"
 # shellcheck source=core/opencode.sh
 source "${AVT_ROOT}/core/opencode.sh"
+# shellcheck source=core/packages.sh
+source "${AVT_ROOT}/core/packages.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
@@ -147,6 +149,7 @@ cmd_install() {
     avt_err "No existe el manifiesto: registry/${group}.json"
     return 1
   fi
+  avt_state_validate || return 1
 
   local desc
   desc="$(jq -r '.description // ""' "$manifest")"
@@ -245,6 +248,7 @@ cmd_install() {
   local selected_binary
   for selected_binary in "${selected_termux_bin[@]}"; do
     avt_opencode_install_termux "$manifest" "$selected_binary" || return 1
+    avt_state_add termux_bin "$selected_binary" || return 1
   done
 
   if (( ${#selected_npm[@]} > 0 )); then
@@ -255,6 +259,17 @@ cmd_install() {
     fi
   fi
 
+  local recorded_name
+  for recorded_name in "${selected_pkg[@]}"; do
+    avt_state_add pkg "$recorded_name" || return 1
+  done
+  for recorded_name in "${selected_tur[@]}"; do
+    avt_state_add tur_pkg "$recorded_name" || return 1
+  done
+  for recorded_name in "${selected_npm[@]}"; do
+    avt_state_add npm_global "$recorded_name" || return 1
+  done
+
   # Optimizar heap de Node automáticamente si Node está disponible
   if (( selected_count > 0 )) && avt_has node && { [[ "$group" == "dev" ]] || (( ${#selected_npm[@]} > 0 )); }; then
     local heap_mb
@@ -263,6 +278,237 @@ cmd_install() {
   fi
 
   avt_ok "Instalación del grupo '${group}' finalizada."
+}
+
+cmd_list() {
+  if (($# > 1)); then
+    avt_err "Uso: avt list [grupo]"
+    return 2
+  fi
+  avt_list "${1:-}"
+}
+
+cmd_uninstall() {
+  local assume_yes="false"
+  local group=""
+  local arg type name index
+  local -a names=()
+  local -a types=()
+
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --yes|-y) assume_yes="true" ;;
+      --help|-h)
+        printf 'Uso: avt uninstall [--yes] [grupo] [NOMBRE...]\n'
+        return 0
+        ;;
+      -*)
+        avt_err "Opción desconocida para uninstall: ${arg}"
+        return 2
+        ;;
+      *)
+        if [[ -z "$group" && -f "${AVT_ROOT}/registry/${arg}.json" ]]; then
+          group="$arg"
+        else
+          names+=("$arg")
+        fi
+        ;;
+    esac
+  done
+
+  avt_state_validate || return 1
+  if (( ${#names[@]} == 0 )); then
+    if [[ "$assume_yes" == "true" && -z "$group" ]]; then
+      avt_err "Para usar --yes sin selección, especifica un grupo."
+      return 2
+    fi
+    local selection
+    if ! selection="$(avt_select_managed_items "Herramientas a desinstalar" "$assume_yes" "$group")"; then return 1; fi
+    if [[ -n "$selection" ]]; then
+      while IFS=$'\t' read -r type name; do
+        [[ -n "$type" ]] || continue
+        types+=("$type")
+        names+=("$name")
+      done <<< "$selection"
+    fi
+  else
+    for name in "${names[@]}"; do
+      if ! type="$(avt_state_find_type "$name" || true)"; then
+        avt_err "${name} no está registrado como instalado por Avant."
+        return 1
+      fi
+      types+=("$type")
+    done
+  fi
+
+  if (( ${#names[@]} == 0 )); then
+    avt_info "No hay herramientas gestionadas para desinstalar."
+    return 0
+  fi
+
+  avt_info "Se desinstalarán únicamente estas entradas gestionadas por Avant:"
+  for index in "${!names[@]}"; do
+    if avt_is_protected_package "${names[$index]}"; then
+      avt_err "${names[$index]} es una herramienta base protegida y no se desinstalará."
+      return 1
+    fi
+    printf '  %-24s %s\n' "${names[$index]}" "$(avt_source_label "${types[$index]}")"
+  done
+
+  local confirmed=0
+  if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Continuar?"; then
+    confirmed=0
+  else
+    confirmed=$?
+    if (( confirmed == 2 )); then return 2; fi
+    avt_info "Desinstalación cancelada."
+    return 0
+  fi
+
+  for index in "${!names[@]}"; do
+    name="${names[$index]}"
+    type="${types[$index]}"
+    case "$type" in
+      pkg|tur_pkg)
+        if ! avt_has pkg; then avt_err "No se encontró pkg."; return 1; fi
+        if ! pkg uninstall -y "$name"; then
+          avt_err "No se pudo desinstalar: ${name}"
+          return 1
+        fi
+        ;;
+      npm_global)
+        if ! avt_has npm; then avt_err "No se encontró npm."; return 1; fi
+        if ! npm uninstall -g "$name"; then
+          avt_err "No se pudo desinstalar el paquete NPM: ${name}"
+          return 1
+        fi
+        ;;
+      termux_bin)
+        local wrapper="${AVT_PREFIX}/bin/${name}"
+        if [[ -f "$wrapper" && ! -L "$wrapper" ]] && grep -Fq '# AVT_OPENCODE_WRAPPER' "$wrapper"; then
+          rm -f "$wrapper"
+          avt_ok "Wrapper Avant eliminado: ${wrapper}"
+        else
+          avt_warn "No se encontró un wrapper Avant para ${name}; solo se quita del registro."
+        fi
+        ;;
+    esac
+    avt_state_remove "$type" "$name" || return 1
+  done
+
+  avt_ok "Desinstalación finalizada. Las configuraciones personales se conservaron."
+}
+
+cmd_upgrade() {
+  local assume_yes="false"
+  local system="false"
+  local arg type manifest
+  local -a names=()
+  local -a types=()
+
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --yes|-y) assume_yes="true" ;;
+      --system) system="true" ;;
+      --help|-h)
+        printf 'Uso: avt upgrade --system [--yes]\n'
+        printf '      avt upgrade [--yes] NOMBRE...\n'
+        return 0
+        ;;
+      -*)
+        avt_err "Opción desconocida para upgrade: ${arg}"
+        return 2
+        ;;
+      *) names+=("$arg") ;;
+    esac
+  done
+
+  avt_state_validate || return 1
+
+  if [[ "$system" == "true" ]]; then
+    if (( ${#names[@]} > 0 )); then
+      avt_err "--system no admite nombres de paquetes."
+      return 2
+    fi
+    if ! avt_has pkg; then avt_err "No se encontró pkg."; return 1; fi
+    avt_info "Termux usa lanzamiento continuo: la actualización de paquetes debe ser completa."
+    local confirmed=0
+    if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Actualizar TODOS los paquetes de Termux?"; then
+      confirmed=0
+    else
+      confirmed=$?
+      if (( confirmed == 2 )); then return 2; fi
+      avt_info "Actualización cancelada."
+      return 0
+    fi
+    avt_info "Actualizando repositorios y paquetes de Termux..."
+    if ! pkg update -y; then
+      avt_err "No se pudieron actualizar los repositorios. Revisa tu conexión y mirror."
+      return 1
+    fi
+    if ! pkg upgrade -y; then
+      avt_err "Falló la actualización de paquetes de Termux."
+      return 1
+    fi
+    avt_ok "Paquetes de Termux actualizados."
+    return 0
+  fi
+
+  if (( ${#names[@]} == 0 )); then
+    cmd_upgrade --help
+    return 2
+  fi
+
+  for arg in "${names[@]}"; do
+    if ! type="$(avt_state_find_type "$arg" || true)"; then
+      avt_err "${arg} no está registrado como instalado por Avant."
+      return 1
+    fi
+    case "$type" in
+      pkg|tur_pkg)
+        avt_err "Termux no admite actualizaciones parciales: usa avt upgrade --system."
+        return 2
+        ;;
+      npm_global|termux_bin) types+=("$type") ;;
+    esac
+  done
+
+  local confirmed=0
+  if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Actualizar las herramientas seleccionadas?"; then
+    confirmed=0
+  else
+    confirmed=$?
+    if (( confirmed == 2 )); then return 2; fi
+    avt_info "Actualización cancelada."
+    return 0
+  fi
+
+  for index in "${!names[@]}"; do
+    arg="${names[$index]}"
+    case "${types[$index]}" in
+      npm_global)
+        if ! avt_has npm; then avt_err "No se encontró npm."; return 1; fi
+        if ! npm install -g "$arg"; then
+          avt_err "No se pudo actualizar el paquete NPM: ${arg}"
+          return 1
+        fi
+        ;;
+      termux_bin)
+        manifest="$(avt_registry_manifest_for termux_bin "$arg" || true)"
+        if [[ -z "$manifest" ]]; then
+          avt_err "No se encontró el manifiesto para ${arg}."
+          return 1
+        fi
+        avt_opencode_install_termux "$manifest" "$arg" || return 1
+        ;;
+    esac
+  done
+
+  avt_ok "Actualización de herramientas finalizada."
 }
 
 cmd_secrets() {
@@ -347,6 +593,9 @@ cmd_tui() {
     "install python — Instalar Python + uv (opcional)" \
     "install terminal — Instalar utilidades CLI opcionales" \
     "install shell — Instalar dependencias de Zsh" \
+    "list          — Inventario de herramientas instaladas" \
+    "upgrade       — Actualizar herramientas gestionadas" \
+    "uninstall     — Retirar herramientas gestionadas" \
     "shell setup   — Configurar Zsh, Oh My Zsh, Powerlevel10k y banner" \
     "shell status  — Mostrar estado de Zsh y fuente" \
     "shell font install — Instalar Nerd Font incluida" \
@@ -363,6 +612,9 @@ cmd_tui() {
     "install python"*) cmd_install "python" ;;
     "install terminal"*) cmd_install "terminal" ;;
     "install shell"*)    cmd_install "shell" ;;
+    list*)               cmd_list ;;
+    upgrade*)            cmd_upgrade ;;
+    uninstall*)          cmd_uninstall ;;
     "shell setup"*)      cmd_shell setup ;;
     "shell status"*)     cmd_shell status ;;
     "shell font install"*) cmd_shell font install ;;
@@ -383,6 +635,10 @@ Uso:
   avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
   avt install [--yes] GRUPO       Instala dev, ai, python, shell o terminal
+  avt list [grupo]                Muestra el inventario sin modificar nada
+  avt upgrade --system [--yes]    Actualiza todos los paquetes de Termux
+  avt upgrade [--yes] NOMBRE...   Actualiza herramientas NPM/OpenCode gestionadas
+  avt uninstall [--yes] [grupo] [NOMBRE...] Retira herramientas gestionadas por Avant
   avt shell setup|status|restore   Configura o revisa Zsh sin perder la copia previa
   avt shell font install           Instala Meslo Nerd Font incluida
   avt shell font set <archivo.ttf> Instala una fuente propia con respaldo
@@ -403,6 +659,9 @@ main() {
     "")       cmd_tui ;;
     init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
+    list|ls)  cmd_list "$@" ;;
+    upgrade)  cmd_upgrade "$@" ;;
+    uninstall|remove) cmd_uninstall "$@" ;;
     shell)    cmd_shell "$@" ;;
     update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;

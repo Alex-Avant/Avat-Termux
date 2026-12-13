@@ -101,6 +101,125 @@ fi
 [[ "$selfcheck_before" == "$selfcheck_after" ]] || fail "self-check modified the secret vault"
 pass "self-check is read-only and never exposes secret values"
 
+state_file="${XDG_CONFIG_HOME}/avant/installed.json"
+avt_state_validate || fail "managed package registry was not initialized"
+[[ "$(stat -c '%a' "$state_file")" == "600" ]] || fail "managed package registry permissions"
+avt_state_add pkg eza
+avt_state_add pkg eza
+avt_state_add npm_global pnpm
+avt_state_has pkg eza || fail "package was not recorded after installation"
+[[ "$(avt_state_entries pkg | wc -l)" == "1" ]] || fail "duplicate package state entry"
+avt_state_remove pkg eza
+if avt_state_has pkg eza; then fail "package state was not removed"; fi
+pass "managed package registry records and removes entries safely"
+
+avt_state_add pkg eza
+registry_list_output="$(
+  dpkg-query() { printf 'installed\n'; }
+  npm() { return 1; }
+  avt_list terminal
+)"
+grep -q 'eza' <<< "$registry_list_output" || fail "avt list omitted a registered package"
+grep -q 'gestionado por Avant (instalado)' <<< "$registry_list_output" || fail "avt list did not report Avant-managed status"
+grep -q 'detectado, no gestionado por Avant' <<< "$registry_list_output" || fail "avt list did not distinguish external packages"
+pass "avt list distinguishes managed, external, and missing tools"
+
+avt_state_add pkg gum
+export AVT_TEST_PKG_LOG="${TEMP_DIR}/pkg-manage.log"
+(
+  pkg() {
+    printf '%s\n' "$*" >> "$AVT_TEST_PKG_LOG"
+    return 0
+  }
+  if cmd_uninstall --yes gum >"${TEMP_DIR}/protected-uninstall.out" 2>&1; then
+    fail "protected package was accepted for uninstall"
+  fi
+  grep -q 'protegida' "${TEMP_DIR}/protected-uninstall.out" || fail "protected package warning missing"
+) || fail "protected package fixture failed"
+avt_state_has pkg gum || fail "protected package state was changed"
+
+(
+  pkg() {
+    printf '%s\n' "$*" >> "$AVT_TEST_PKG_LOG"
+    return 0
+  }
+  cmd_uninstall --yes terminal eza >/dev/null
+) || fail "managed uninstall failed"
+grep -q '^uninstall -y eza$' "$AVT_TEST_PKG_LOG" || fail "pkg uninstall was not invoked"
+if avt_state_has pkg eza; then fail "uninstalled package remained registered"; fi
+pass "avt uninstall protects base tools and removes only managed entries"
+
+avt_state_add pkg uv
+(
+  pkg() {
+    if [[ "${1:-}" == "uninstall" ]]; then return 1; fi
+    return 0
+  }
+  if cmd_uninstall --yes python uv >"${TEMP_DIR}/pkg-uninstall-fail.out" 2>&1; then
+    fail "failed uninstall was reported as success"
+  fi
+  grep -q 'No se pudo desinstalar' "${TEMP_DIR}/pkg-uninstall-fail.out" || fail "uninstall failure message missing"
+) || fail "uninstall failure fixture failed"
+avt_state_has pkg uv || fail "state changed after a failed uninstall"
+
+avt_state_add pkg eza
+(
+  avt_has_tty() { return 1; }
+  if cmd_uninstall >"${TEMP_DIR}/uninstall-no-tty.out" 2>&1; then
+    fail "uninstall proceeded without confirmation"
+  fi
+  grep -q 'No hay selección interactiva' "${TEMP_DIR}/uninstall-no-tty.out" || fail "non-interactive refusal missing"
+) || fail "non-interactive uninstall fixture failed"
+avt_state_has pkg eza || fail "state changed after refused uninstall"
+pass "failed and unconfirmed uninstalls leave state unchanged"
+
+export AVT_TEST_UPGRADE_LOG="${TEMP_DIR}/upgrade.log"
+(
+  pkg() {
+    printf '%s\n' "$*" >> "$AVT_TEST_UPGRADE_LOG"
+    return 0
+  }
+  cmd_upgrade --system --yes >/dev/null
+) || fail "system upgrade failed"
+grep -q '^update -y$' "$AVT_TEST_UPGRADE_LOG" || fail "upgrade did not refresh repositories"
+grep -q '^upgrade -y$' "$AVT_TEST_UPGRADE_LOG" || fail "full Termux upgrade was not invoked"
+
+export AVT_TEST_NPM_LOG="${TEMP_DIR}/npm-upgrade.log"
+(
+  npm() {
+    printf '%s\n' "$*" >> "$AVT_TEST_NPM_LOG"
+    return 0
+  }
+  cmd_upgrade --yes pnpm >/dev/null
+) || fail "npm upgrade failed"
+grep -q '^install -g pnpm$' "$AVT_TEST_NPM_LOG" || fail "npm global upgrade was not invoked"
+
+(
+  if cmd_upgrade --yes eza >"${TEMP_DIR}/partial-upgrade.out" 2>&1; then
+    fail "partial Termux upgrade was accepted"
+  fi
+  grep -q -- '--system' "${TEMP_DIR}/partial-upgrade.out" || fail "partial upgrade did not explain full upgrade requirement"
+) || fail "partial upgrade fixture failed"
+pass "avt upgrade performs full Termux upgrades and selective NPM upgrades"
+
+managed_prefix="${TEMP_DIR}/managed-prefix"
+managed_wrapper="${managed_prefix}/bin/opencode"
+mkdir -p "$(dirname "$managed_wrapper")"
+printf '#!/usr/bin/env bash\n# AVT_OPENCODE_WRAPPER\n' > "$managed_wrapper"
+avt_state_add termux_bin opencode
+(
+  export AVT_PREFIX="$managed_prefix"
+  cmd_uninstall --yes ai opencode >/dev/null
+) || fail "managed OpenCode uninstall failed"
+[[ ! -e "$managed_wrapper" ]] || fail "Avant OpenCode wrapper was not removed"
+if avt_state_has termux_bin opencode; then fail "OpenCode state was not removed"; fi
+pass "OpenCode uninstall removes only the Avant wrapper"
+
+avt_state_remove pkg uv
+avt_state_remove pkg gum
+avt_state_remove pkg eza
+avt_state_remove npm_global pnpm
+
 project_dir="${TEMP_DIR}/project"
 mkdir -p "$project_dir"
 printf 'keep-this-ignore\n' > "${project_dir}/.gitignore"

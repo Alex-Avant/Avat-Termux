@@ -5,6 +5,17 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [0.5.0] - 2026-12-13
+
+### Added
+- `avt list` for a read-only inventory of manifest tools, their source, and
+  whether they were installed by Avant.
+- A private registry of Avant-managed packages with restricted permissions.
+- `avt upgrade --system` for full Termux rolling upgrades and selective updates
+  for managed NPM and OpenCode tools.
+- `avt uninstall` limited to Avant-managed entries, with protected base tools
+  and explicit confirmation.
+
 ## [0.4.1] - 2026-12-13
 
 ### Added
