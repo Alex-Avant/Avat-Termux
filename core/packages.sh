@@ -265,9 +265,175 @@ avt_confirm() {
   return 1
 }
 
+avt_display_width() {
+  local width=""
+
+  if avt_has tput && avt_has_tty; then
+    width="$(tput cols 2>/dev/null || true)"
+  fi
+  [[ "$width" =~ ^[0-9]+$ ]] || width="${COLUMNS:-80}"
+  [[ "$width" =~ ^[0-9]+$ ]] || width=80
+  (( width < 36 )) && width=36
+  (( width > 120 )) && width=120
+  printf '%d\n' "$width"
+}
+
+avt_truncate() {
+  local text="${1//$'\t'/ }"
+  local max="$2"
+
+  (( max < 4 )) && max=4
+  if (( ${#text} > max )); then
+    printf '%s..' "${text:0:max - 2}"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+avt_status_code() {
+  local type="$1"
+  local name="$2"
+
+  if avt_state_has "$type" "$name"; then
+    if avt_package_is_installed "$type" "$name"; then printf 'Avant\n'; else printf 'Avant*\n'; fi
+  elif avt_package_is_installed "$type" "$name"; then
+    printf 'Externo\n'
+  else
+    printf 'Falta\n'
+  fi
+}
+
+avt_status_description() {
+  local type="$1"
+  local name="$2"
+
+  if avt_state_has "$type" "$name"; then
+    if avt_package_is_installed "$type" "$name"; then
+      printf 'gestionado por Avant (instalado)\n'
+    else
+      printf 'registrado por Avant, no detectado\n'
+    fi
+  elif avt_package_is_installed "$type" "$name"; then
+    printf 'detectado, no gestionado por Avant\n'
+  else
+    printf 'no instalado\n'
+  fi
+}
+
+avt_registry_type_for() {
+  local name="$1"
+  local group="${2:-}"
+  local type manifest manifest_group
+
+  for type in "${AVT_STATE_TYPES[@]}"; do
+    manifest="$(avt_registry_manifest_for "$type" "$name" || true)"
+    [[ -n "$manifest" ]] || continue
+    manifest_group="$(jq -r '.group // ""' "$manifest")"
+    [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
+    printf '%s\n' "$type"
+    return 0
+  done
+  return 1
+}
+
+avt_candidate_entries() {
+  local group="${1:-}"
+  local manifest manifest_group type name description
+
+  avt_state_validate || return 1
+  for manifest in "${AVT_ROOT}"/registry/*.json; do
+    [[ -f "$manifest" ]] || continue
+    manifest_group="$(jq -r '.group // ""' "$manifest")"
+    [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
+    for type in "${AVT_STATE_TYPES[@]}"; do
+      while IFS=$'\t' read -r name description; do
+        [[ -n "$name" ]] || continue
+        avt_state_has "$type" "$name" && continue
+        avt_package_is_installed "$type" "$name" || continue
+        printf '%s\t%s\t%s\n' "$type" "$name" "$description"
+      done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
+    done
+  done
+}
+
+avt_reconcile_entries() {
+  local group="${1:-}"
+  local type name manifest manifest_group description
+
+  avt_state_validate || return 1
+  for type in "${AVT_STATE_TYPES[@]}"; do
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      manifest="$(avt_registry_manifest_for "$type" "$name" || true)"
+      [[ -n "$manifest" ]] || continue
+      manifest_group="$(jq -r '.group // ""' "$manifest")"
+      [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
+      if ! avt_package_is_installed "$type" "$name"; then
+        description="$(avt_registry_description "$type" "$name")"
+        printf '%s\t%s\t%s\n' "$type" "$name" "$description"
+      fi
+    done < <(avt_state_entries "$type")
+  done
+}
+
+avt_select_records() {
+  local label="$1"
+  local assume_yes="${2:-false}"
+  local records_text="$3"
+  local record type name description entry selected answer index
+  local -a records=() entries=()
+
+  [[ -n "$records_text" ]] || return 0
+  mapfile -t records <<< "$records_text"
+
+  if [[ "$assume_yes" == "true" ]]; then
+    for record in "${records[@]}"; do
+      IFS=$'\t' read -r type name _ <<< "$record"
+      printf '%s\t%s\n' "$type" "$name"
+    done
+    return 0
+  fi
+
+  if ! avt_has_tty; then
+    avt_err "No hay selección interactiva disponible. Usa --yes o ejecútalo desde una terminal."
+    return 1
+  fi
+
+  for record in "${records[@]}"; do
+    IFS=$'\t' read -r type name description <<< "$record"
+    entries+=("${name} — ${description} [$(avt_source_label "$type")]")
+  done
+
+  if ! avt_has gum; then
+    index=0
+    for entry in "${entries[@]}"; do
+      if IFS= read -r -p "¿Seleccionar ${entry}? [y/N] " answer </dev/tty \
+        && [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        IFS=$'\t' read -r type name _ <<< "${records[$index]}"
+        printf '%s\t%s\n' "$type" "$name"
+      fi
+      index=$((index + 1))
+    done
+    return 0
+  fi
+
+  avt_info "${label} (Tab o Ctrl+Espacio para marcar; Enter para confirmar):" >&2
+  selected="$(printf '%s\n' "${entries[@]}" | gum choose --no-limit || true)"
+  index=0
+  for entry in "${entries[@]}"; do
+    if grep -Fqx -- "$entry" <<< "$selected"; then
+      IFS=$'\t' read -r type name _ <<< "${records[$index]}"
+      printf '%s\t%s\n' "$type" "$name"
+    fi
+    index=$((index + 1))
+  done
+}
+
 avt_list() {
   local group="${1:-}"
-  local manifest manifest_group description type name selected registered installed status
+  local wide="${2:-false}"
+  local manifest manifest_group description type name listed_name source status
+  local width name_width description_width
 
   avt_state_validate || return 1
   if [[ -n "$group" && ! -f "${AVT_ROOT}/registry/${group}.json" ]]; then
@@ -275,28 +441,47 @@ avt_list() {
     return 1
   fi
 
+  width="$(avt_display_width)"
+  name_width=24
+  description_width=0
+  if (( width < 60 )); then
+    name_width=$((width - 20))
+    (( name_width < 12 )) && name_width=12
+  elif [[ "$wide" == "true" ]]; then
+    description_width=$((width - 42))
+    (( description_width < 12 )) && description_width=12
+    (( name_width > width / 4 )) && name_width=$((width / 4))
+  fi
+
   avt_info "Inventario de Avant Termux"
+  if (( width < 60 )); then
+    printf '  Avant*=registrado; no detectado\n'
+  fi
+
   for manifest in "${AVT_ROOT}"/registry/*.json; do
     [[ -f "$manifest" ]] || continue
     manifest_group="$(jq -r '.group // ""' "$manifest")"
     [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
-    printf '\n[%s] %s\n' "$manifest_group" "$(jq -r '.description // ""' "$manifest")"
+    if [[ "$wide" == "true" ]]; then
+      printf '\n[%s] %s\n' "$manifest_group" "$(avt_truncate "$(jq -r '.description // ""' "$manifest")" "$width")"
+    else
+      printf '\n[%s]\n' "$manifest_group"
+    fi
 
     for type in "${AVT_STATE_TYPES[@]}"; do
-      while IFS=$'\t' read -r name description; do
-        [[ -n "$name" ]] || continue
-        if avt_state_has "$type" "$name"; then registered="gestionado"; else registered="externo"; fi
-        if avt_package_is_installed "$type" "$name"; then installed="instalado"; else installed="no detectado"; fi
-        if [[ "$registered" == "gestionado" ]]; then
-          status="gestionado por Avant (${installed})"
-        elif [[ "$installed" == "instalado" ]]; then
-          status="detectado, no gestionado por Avant"
+      while IFS=$'\t' read -r listed_name description; do
+        [[ -n "$listed_name" ]] || continue
+        name="$(avt_truncate "$listed_name" "$name_width")"
+        source="$(avt_truncate "$(avt_source_label "$type")" 8)"
+        if [[ "$wide" == "true" ]]; then
+          status="$(avt_status_description "$type" "$listed_name")"
+          printf '  %-*s %-*s %s\n' "$name_width" "$name" 8 "$source" "$(avt_truncate "$description" "$description_width")"
+          printf '    %s\n' "$status"
         else
-          status="no instalado"
+          status="$(avt_status_code "$type" "$listed_name")"
+          printf '  %-*s %-*s %s\n' "$name_width" "$name" 8 "$source" "$status"
         fi
-        printf '  %-24s %-8s %-40s %s\n' "$name" "$(avt_source_label "$type")" "$description" "$status"
       done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
-      unset name description
     done
   done
 }

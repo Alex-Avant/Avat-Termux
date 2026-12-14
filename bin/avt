@@ -281,11 +281,197 @@ cmd_install() {
 }
 
 cmd_list() {
-  if (($# > 1)); then
-    avt_err "Uso: avt list [grupo]"
-    return 2
+  local wide="false"
+  local group=""
+  local arg
+
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --wide|-w) wide="true" ;;
+      --help|-h)
+        printf 'Uso: avt list [--wide] [grupo]\n'
+        return 0
+        ;;
+      -*)
+        avt_err "Opción desconocida para list: ${arg}"
+        return 2
+        ;;
+      *)
+        [[ -z "$group" ]] || { avt_err "Solo se admite un grupo."; return 2; }
+        group="$arg"
+        ;;
+    esac
+  done
+
+  avt_list "$group" "$wide"
+}
+
+cmd_adopt() {
+  local assume_yes="false"
+  local group=""
+  local arg type name selection index
+  local -a names=()
+  local -a types=()
+
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --yes|-y) assume_yes="true" ;;
+      --help|-h)
+        printf 'Uso: avt adopt [--yes] [grupo] [NOMBRE...]\n'
+        return 0
+        ;;
+      -*)
+        avt_err "Opción desconocida para adopt: ${arg}"
+        return 2
+        ;;
+      *)
+        if [[ -z "$group" && -f "${AVT_ROOT}/registry/${arg}.json" ]]; then
+          group="$arg"
+        else
+          names+=("$arg")
+        fi
+        ;;
+    esac
+  done
+
+  avt_state_validate || return 1
+  if (( ${#names[@]} == 0 )); then
+    if [[ "$assume_yes" == "true" && -z "$group" ]]; then
+      avt_err "Para usar --yes sin selección, especifica un grupo."
+      return 2
+    fi
+    local candidates
+    candidates="$(avt_candidate_entries "$group")" || return 1
+    if [[ -z "$candidates" ]]; then
+      avt_info "No hay herramientas detectadas pendientes de adopción."
+      return 0
+    fi
+    if ! selection="$(avt_select_records "Herramientas a adoptar" "$assume_yes" "$candidates")"; then return 1; fi
+    if [[ -n "$selection" ]]; then
+      while IFS=$'\t' read -r type name; do
+        [[ -n "$type" ]] || continue
+        types+=("$type")
+        names+=("$name")
+      done <<< "$selection"
+    fi
+  else
+    local -a filtered_names=()
+    local -a filtered_types=()
+    for name in "${names[@]}"; do
+      if ! type="$(avt_registry_type_for "$name" "$group")"; then
+        avt_err "${name} no aparece en los manifiestos de Avant."
+        return 1
+      fi
+      if avt_state_has "$type" "$name"; then
+        avt_warn "${name} ya está registrado; se omitió."
+        continue
+      fi
+      if ! avt_package_is_installed "$type" "$name"; then
+        avt_err "${name} no está instalado; no se puede adoptar."
+        return 1
+      fi
+      filtered_names+=("$name")
+      filtered_types+=("$type")
+    done
+    names=("${filtered_names[@]}")
+    types=("${filtered_types[@]}")
   fi
-  avt_list "${1:-}"
+
+  if (( ${#names[@]} == 0 )); then
+    avt_info "No hay herramientas para adoptar."
+    return 0
+  fi
+
+  avt_info "Se adoptarán estas herramientas instaladas sin volver a descargarlas:"
+  for index in "${!names[@]}"; do
+    printf '  %-24s %s\n' "${names[$index]}" "$(avt_source_label "${types[$index]}")"
+  done
+
+  local confirmed=0
+  if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Continuar?"; then
+    confirmed=0
+  else
+    confirmed=$?
+    if (( confirmed == 2 )); then return 2; fi
+    avt_info "Adopción cancelada."
+    return 0
+  fi
+
+  for index in "${!names[@]}"; do
+    avt_state_add "${types[$index]}" "${names[$index]}" || return 1
+  done
+
+  avt_ok "Herramientas adoptadas; no se instaló ni descargó nada."
+}
+
+cmd_reconcile() {
+  local apply="false"
+  local assume_yes="false"
+  local group=""
+  local arg type name selection index
+  local -a names=()
+  local -a types=()
+
+  while (($#)); do
+    arg="$1"
+    shift
+    case "$arg" in
+      --apply) apply="true" ;;
+      --yes|-y) assume_yes="true" ;;
+      --help|-h)
+        printf 'Uso: avt reconcile [--apply] [--yes] [grupo]\n'
+        return 0
+        ;;
+      -*)
+        avt_err "Opción desconocida para reconcile: ${arg}"
+        return 2
+        ;;
+      *)
+        [[ -z "$group" ]] || { avt_err "Solo se admite un grupo."; return 2; }
+        group="$arg"
+        ;;
+    esac
+  done
+
+  avt_state_validate || return 1
+  selection="$(avt_reconcile_entries "$group")" || return 1
+  if [[ -z "$selection" ]]; then
+    avt_info "No hay registros obsoletos."
+    return 0
+  fi
+
+  avt_info "Entradas registradas cuya herramienta no está detectada:"
+  while IFS=$'\t' read -r type name _; do
+    [[ -n "$type" ]] || continue
+    types+=("$type")
+    names+=("$name")
+    printf '  %-24s %s\n' "$name" "$(avt_source_label "$type")"
+  done <<< "$selection"
+
+  if [[ "$apply" != "true" ]]; then
+    avt_info "Simulación: usa --apply para quitar estas entradas del registro. No se desinstalarán paquetes."
+    return 0
+  fi
+
+  local confirmed=0
+  if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Quitar estas entradas del registro?"; then
+    confirmed=0
+  else
+    confirmed=$?
+    if (( confirmed == 2 )); then return 2; fi
+    avt_info "Reconciliación cancelada."
+    return 0
+  fi
+
+  for index in "${!names[@]}"; do
+    avt_state_remove "${types[$index]}" "${names[$index]}" || return 1
+  done
+
+  avt_ok "Registro reconciliado; los paquetes del sistema no se modificaron."
 }
 
 cmd_uninstall() {
@@ -335,7 +521,7 @@ cmd_uninstall() {
     fi
   else
     for name in "${names[@]}"; do
-      if ! type="$(avt_state_find_type "$name" || true)"; then
+      if ! type="$(avt_state_find_type "$name")"; then
         avt_err "${name} no está registrado como instalado por Avant."
         return 1
       fi
@@ -464,7 +650,7 @@ cmd_upgrade() {
   fi
 
   for arg in "${names[@]}"; do
-    if ! type="$(avt_state_find_type "$arg" || true)"; then
+    if ! type="$(avt_state_find_type "$arg")"; then
       avt_err "${arg} no está registrado como instalado por Avant."
       return 1
     fi
@@ -594,6 +780,8 @@ cmd_tui() {
     "install terminal — Instalar utilidades CLI opcionales" \
     "install shell — Instalar dependencias de Zsh" \
     "list          — Inventario de herramientas instaladas" \
+    "adopt         — Adoptar herramientas detectadas" \
+    "reconcile     — Revisar registros obsoletos" \
     "upgrade       — Actualizar herramientas gestionadas" \
     "uninstall     — Retirar herramientas gestionadas" \
     "shell setup   — Configurar Zsh, Oh My Zsh, Powerlevel10k y banner" \
@@ -613,6 +801,8 @@ cmd_tui() {
     "install terminal"*) cmd_install "terminal" ;;
     "install shell"*)    cmd_install "shell" ;;
     list*)               cmd_list ;;
+    adopt*)              cmd_adopt ;;
+    reconcile*)          cmd_reconcile ;;
     upgrade*)            cmd_upgrade ;;
     uninstall*)          cmd_uninstall ;;
     "shell setup"*)      cmd_shell setup ;;
@@ -635,7 +825,9 @@ Uso:
   avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
   avt install [--yes] GRUPO       Instala dev, ai, python, shell o terminal
-  avt list [grupo]                Muestra el inventario sin modificar nada
+  avt list [--wide] [grupo]       Muestra inventario compacto o extendido
+  avt adopt [--yes] [grupo] [NOMBRE...] Adopta herramientas ya instaladas
+  avt reconcile [--apply] [--yes] [grupo] Revisa o limpia registros obsoletos
   avt upgrade --system [--yes]    Actualiza todos los paquetes de Termux
   avt upgrade [--yes] NOMBRE...   Actualiza herramientas NPM/OpenCode gestionadas
   avt uninstall [--yes] [grupo] [NOMBRE...] Retira herramientas gestionadas por Avant
@@ -660,6 +852,8 @@ main() {
     init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
     list|ls)  cmd_list "$@" ;;
+    adopt)    cmd_adopt "$@" ;;
+    reconcile) cmd_reconcile "$@" ;;
     upgrade)  cmd_upgrade "$@" ;;
     uninstall|remove) cmd_uninstall "$@" ;;
     shell)    cmd_shell "$@" ;;

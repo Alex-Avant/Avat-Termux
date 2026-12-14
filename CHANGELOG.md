@@ -5,6 +5,18 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [0.6.0] - 2026-12-14
+
+### Added
+- `avt adopt` records already installed tools without downloading them.
+- `avt reconcile` previews stale managed-package entries and removes them only
+  with explicit `--apply`, without uninstalling system packages.
+- `avt list --wide` shows descriptions and detailed statuses.
+
+### Changed
+- `avt list` now uses a compact, screen-width-aware format without horizontal
+  overflow on small Termux displays.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

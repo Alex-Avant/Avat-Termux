@@ -115,14 +115,96 @@ pass "managed package registry records and removes entries safely"
 
 avt_state_add pkg eza
 registry_list_output="$(
-  dpkg-query() { printf 'installed\n'; }
+  dpkg-query() {
+    local queried="${*: -1}"
+    if [[ "$queried" == "eza" || "$queried" == "starship" ]]; then printf 'installed\n'; else printf 'deinstall\n'; fi
+  }
   npm() { return 1; }
   avt_list terminal
 )"
 grep -q 'eza' <<< "$registry_list_output" || fail "avt list omitted a registered package"
-grep -q 'gestionado por Avant (instalado)' <<< "$registry_list_output" || fail "avt list did not report Avant-managed status"
-grep -q 'detectado, no gestionado por Avant' <<< "$registry_list_output" || fail "avt list did not distinguish external packages"
+grep -q 'Avant$' <<< "$registry_list_output" || fail "avt list did not report Avant-managed status"
+grep -q 'Externo$' <<< "$registry_list_output" || fail "avt list did not distinguish external packages"
+grep -q 'Falta$' <<< "$registry_list_output" || fail "avt list did not report missing packages"
 pass "avt list distinguishes managed, external, and missing tools"
+
+narrow_output="$(
+  avt_has_tty() { return 1; }
+  dpkg-query() { printf 'installed\n'; }
+  npm() { return 1; }
+  COLUMNS=45 AVT_DISABLE_GUM=1 cmd_list terminal
+)"
+narrow_max="$(awk '{ if (length($0) > max) max = length($0) } END { print max + 0 }' <<< "$narrow_output")"
+(( narrow_max <= 45 )) || fail "compact inventory exceeded the simulated screen width: ${narrow_max}"
+grep -q 'Avant\*=registrado' <<< "$narrow_output" || fail "compact inventory did not explain Avant marker"
+pass "compact inventory fits narrow Termux screens"
+
+wide_output="$(
+  avt_has_tty() { return 1; }
+  dpkg-query() { printf 'installed\n'; }
+  npm() { return 1; }
+  COLUMNS=90 AVT_DISABLE_GUM=1 cmd_list --wide terminal
+)"
+grep -q 'gestionado por Avant (instalado)' <<< "$wide_output" || fail "wide inventory lost the detailed status"
+grep -q 'Listados de archivos' <<< "$wide_output" || fail "wide inventory lost descriptions"
+wide_max="$(awk '{ if (length($0) > max) max = length($0) } END { print max + 0 }' <<< "$wide_output")"
+(( wide_max <= 90 )) || fail "wide inventory exceeded the simulated screen width: ${wide_max}"
+pass "wide inventory keeps details without horizontal overflow"
+
+avt_state_remove pkg eza
+(
+  pkg() { fail "adopt must not install packages"; }
+  npm() {
+    if [[ "${1:-}" == "list" ]]; then return 0; fi
+    fail "adopt must not run npm install or uninstall"
+  }
+  dpkg-query() { printf 'installed\n'; }
+  cmd_adopt --yes terminal eza >/dev/null
+) || fail "adopting a detected package failed"
+avt_state_has pkg eza || fail "adopted package was not registered"
+
+(
+  dpkg-query() { printf 'installed\n'; }
+  if cmd_adopt --yes terminal missing-tool >"${TEMP_DIR}/adopt-unknown.out" 2>&1; then
+    fail "unknown package was adopted"
+  fi
+  grep -q 'no aparece' "${TEMP_DIR}/adopt-unknown.out" || fail "adoption rejection missing"
+) || fail "unknown adoption fixture failed"
+
+(
+  dpkg-query() { printf 'deinstall\n'; }
+  if cmd_adopt --yes terminal lazygit >"${TEMP_DIR}/adopt-missing.out" 2>&1; then
+    fail "undetected package was adopted"
+  fi
+  grep -q 'no está instalado' "${TEMP_DIR}/adopt-missing.out" || fail "undetected adoption rejection missing"
+) || fail "undetected adoption fixture failed"
+if avt_state_has pkg lazygit; then fail "undetected package entered the registry"; fi
+pass "adoption verifies real installations and never runs package managers"
+
+avt_state_add pkg lazygit
+reconcile_before="$(sha256sum "$state_file" | awk '{print $1}')"
+(
+  pkg() { fail "reconcile must not change packages"; }
+  dpkg-query() {
+    local queried="${*: -1}"
+    if [[ "$queried" == "lazygit" ]]; then printf 'deinstall\n'; else printf 'installed\n'; fi
+  }
+  local_dry_output="$(cmd_reconcile terminal)"
+  grep -q 'lazygit' <<< "$local_dry_output" || fail "reconcile did not list stale entry"
+) || fail "reconcile dry run failed"
+reconcile_after="$(sha256sum "$state_file" | awk '{print $1}')"
+[[ "$reconcile_before" == "$reconcile_after" ]] || fail "reconcile dry run modified the registry"
+
+(
+  pkg() { fail "reconcile --apply must not uninstall packages"; }
+  dpkg-query() {
+    local queried="${*: -1}"
+    if [[ "$queried" == "lazygit" ]]; then printf 'deinstall\n'; else printf 'installed\n'; fi
+  }
+  cmd_reconcile --apply --yes terminal >/dev/null
+) || fail "reconcile apply failed"
+if avt_state_has pkg lazygit; then fail "stale registry entry was not removed"; fi
+pass "reconcile is read-only by default and only prunes stale registry entries"
 
 avt_state_add pkg gum
 export AVT_TEST_PKG_LOG="${TEMP_DIR}/pkg-manage.log"

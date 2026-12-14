@@ -24,7 +24,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.5.0"
+export AVT_REF="v0.6.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -46,7 +46,9 @@ avt install python          Instalar Python + uv (opcional)
 avt install shell           Instalar Zsh y completados
 avt install terminal        Instalar utilidades CLI opcionales
 avt install --yes dev       Instalar explícitamente todo un grupo
-avt list [grupo]            Mostrar herramientas, origen y estado
+avt list [--wide] [grupo]   Inventario compacto o extendido
+avt adopt [--yes] [grupo] [NOMBRE...] Adoptar herramientas detectadas
+avt reconcile [--apply] [--yes] [grupo] Revisar o limpiar registros obsoletos
 avt upgrade --system [--yes] Actualizar todos los paquetes de Termux
 avt upgrade [--yes] NOMBRE... Actualizar herramientas NPM/OpenCode gestionadas
 avt uninstall [--yes] [grupo] [NOMBRE...] Desinstalar herramientas gestionadas
@@ -108,10 +110,17 @@ no declara Android como plataforma soportada. Ollama está excluido por ahora.
 
 ## Gestión del entorno
 
-`avt list [grupo]` muestra las herramientas de los manifiestos, distinguiendo
-las instaladas por Avant de las detectadas en el sistema. El registro se guarda
-en `~/.config/avant/installed.json` y solo se actualiza después de una
-instalación correcta.
+`avt list [grupo]` muestra un inventario compacto que se adapta al ancho de la
+pantalla, sin desplazamiento horizontal. Los estados `Avant`, `Avant*`,
+`Externo` y `Falta` indican, respectivamente, herramienta gestionada, registro sin
+detectar, instalación externa y herramienta ausente. `avt list --wide` añade
+descripciones y estados detallados manteniendo el texto dentro del ancho.
+
+El registro se guarda en `~/.config/avant/installed.json` y solo se actualiza
+después de una instalación correcta. `avt adopt` permite incorporar herramientas
+ya instaladas sin volver a descargarlas, y verifica su presencia antes de
+registrarlas. `avt reconcile` muestra en modo simulación los registros obsoletos;
+con `--apply` solo elimina esas entradas del registro, nunca desinstala paquetes.
 
 Termux usa lanzamiento continuo y no admite actualizaciones parciales. Para
 actualizar paquetes del sistema, ejecuta `avt upgrade --system`; el comando pide
@@ -172,8 +181,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.5.0 -m "Avant Termux v0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Avant Termux v0.6.0"
+git push origin v0.6.0
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
