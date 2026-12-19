@@ -88,9 +88,102 @@ avt_secrets_list() {
   fi
 
   avt_info "Claves configuradas en ${AVT_SECRETS_FILE}:"
+  local k
   while IFS= read -r line; do
     [[ "$line" =~ ^export\ ([A-Z0-9_]+)=\'(.*)\'$ ]] || continue
-    local k="${BASH_REMATCH[1]}"
+    k="${BASH_REMATCH[1]}"
     printf '  %-22s ****\n' "$k"
   done < "$AVT_SECRETS_FILE"
+}
+
+avt_secrets_remove() {
+  local key_name="${1:-}"
+  local tmp_file
+
+  if [[ ! "$key_name" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+    avt_err "Uso: avt secrets remove NOMBRE (MAYÚSCULAS y guiones bajos)"
+    return 2
+  fi
+  if [[ ! -f "$AVT_SECRETS_FILE" ]]; then
+    avt_warn "No hay una bóveda de secretos configurada."
+    return 0
+  fi
+  if ! grep -Eq "^export ${key_name}=" "$AVT_SECRETS_FILE"; then
+    avt_warn "La clave ${key_name} no existe en la bóveda."
+    return 1
+  fi
+
+  tmp_file="$(umask 077 && mktemp "${AVT_SECRETS_FILE}.XXXXXX")"
+  grep -vE "^export ${key_name}=" "$AVT_SECRETS_FILE" > "$tmp_file" || true
+  chmod 600 "$tmp_file"
+  mv "$tmp_file" "$AVT_SECRETS_FILE"
+  chmod 600 "$AVT_SECRETS_FILE"
+  avt_ok "Variable ${key_name} eliminada de la bóveda."
+}
+
+# Verificación de solo lectura: nunca muestra valores.
+avt_secrets_check() {
+  local mode line bad=0 count=0
+  local -a seen=()
+  local k seen_key
+
+  if [[ ! -f "$AVT_SECRETS_FILE" ]]; then
+    avt_info "No hay bóveda de secretos configurada (opcional)."
+    return 0
+  fi
+  mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"
+  if [[ "$mode" != "600" ]]; then
+    avt_ui_error_box "Permisos inseguros en la bóveda de secretos" \
+      "Permisos actuales: ${mode}" \
+      "Ejecuta: chmod 600 ${AVT_SECRETS_FILE}"
+    return 1
+  fi
+
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    if [[ ! "$line" =~ ^export\ ([A-Z_][A-Z0-9_]*)=\'.*\'$ ]]; then
+      avt_warn "Línea con formato inválido en la bóveda (no se muestra su contenido)."
+      bad=1
+      continue
+    fi
+    k="${BASH_REMATCH[1]}"
+    for seen_key in "${seen[@]}"; do
+      if [[ "$seen_key" == "$k" ]]; then
+        avt_warn "Clave duplicada en la bóveda: ${k}"
+        bad=1
+      fi
+    done
+    seen+=("$k")
+    count=$((count + 1))
+  done < "$AVT_SECRETS_FILE"
+
+  if (( bad )); then
+    return 1
+  fi
+  avt_ok "Bóveda de secretos válida: ${count} clave(s), permisos 600."
+}
+
+# Ejecuta una herramienta con las claves cargadas solo en el proceso hijo.
+avt_run_with_secrets() {
+  if (( $# == 0 )); then
+    avt_err "Uso: avt run <herramienta> [argumentos...]"
+    return 2
+  fi
+  if [[ -f "$AVT_SECRETS_FILE" ]]; then
+    local mode
+    mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"
+    if [[ "$mode" != "600" ]]; then
+      avt_err "La bóveda de secretos tiene permisos ${mode}; se requiere 600."
+      return 1
+    fi
+  fi
+  (
+    if [[ -f "$AVT_SECRETS_FILE" ]]; then
+      set -a
+      # shellcheck disable=SC1090 # La ruta de la bóveda es dinámica y verificada.
+      source "$AVT_SECRETS_FILE"
+      set +a
+    fi
+    exec "$@"
+  )
 }

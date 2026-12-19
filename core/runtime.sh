@@ -9,6 +9,18 @@ export AVT_VERSION
 export AVT_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/avant"
 export AVT_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 
+# --- Capa de interfaz compartida ---
+_AVT_RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ui.sh
+source "${_AVT_RUNTIME_DIR}/ui.sh"
+unset _AVT_RUNTIME_DIR
+
+export AVT_DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/avant"
+export AVT_STATE_HOME="${XDG_STATE_HOME:-${HOME}/.local/state}/avant"
+export AVT_LOG_DIR="${AVT_STATE_HOME}/logs"
+export AVT_HISTORY_FILE="${AVT_STATE_HOME}/history.jsonl"
+export AVT_SNAPSHOTS_DIR="${AVT_DATA_DIR}/snapshots"
+
 # --- Logging con soporte para gum y fallback ANSI ---
 avt_has() {
   [[ "${AVT_DISABLE_GUM:-0}" == "1" && "$1" == "gum" ]] && return 1
@@ -26,35 +38,19 @@ avt_has_tty() {
 }
 
 avt_info() {
-  if avt_has gum; then
-    gum style --foreground 39 "▸ $*"
-  else
-    printf '\033[1;34m▸ %s\033[0m\n' "$*"
-  fi
+  avt_ui_msg info "$*"
 }
 
 avt_ok() {
-  if avt_has gum; then
-    gum style --foreground 42 "✔ $*"
-  else
-    printf '\033[1;32m✔ %s\033[0m\n' "$*"
-  fi
+  avt_ui_msg ok "$*"
 }
 
 avt_warn() {
-  if avt_has gum; then
-    gum style --foreground 214 "▲ $*"
-  else
-    printf '\033[1;33m▲ %s\033[0m\n' "$*"
-  fi
+  avt_ui_msg warn "$*"
 }
 
 avt_err() {
-  if avt_has gum; then
-    gum style --foreground 196 "✖ $*" >&2
-  else
-    printf '\033[1;31m✖ %s\033[0m\n' "$*" >&2
-  fi
+  avt_ui_msg err "$*"
 }
 
 # --- Detección de shell y perfil activo ---
@@ -265,13 +261,43 @@ avt_self_check() {
 
   wrapper="${AVT_PREFIX}/bin/opencode"
   if [[ -x "$wrapper" ]]; then
-    if [[ -f "$wrapper" ]] && grep -Fq '# AVT_OPENCODE_WRAPPER' "$wrapper"; then
+    if declare -F avt_is_managed_wrapper >/dev/null 2>&1 && avt_is_managed_wrapper "$wrapper" "opencode"; then
       avt_ok "OpenCode administrado por Avant"
     else
       avt_ok "OpenCode disponible en el sistema"
     fi
   else
     avt_info "OpenCode no detectado en ${wrapper}"
+  fi
+
+  if [[ -d "$AVT_SNAPSHOTS_DIR" ]]; then
+    local snapshots_mode snapshots_count last_snapshot
+    snapshots_mode="$(stat -c '%a' "$AVT_SNAPSHOTS_DIR" 2>/dev/null || printf 'desconocido')"
+    if declare -F avt_snapshot_count >/dev/null 2>&1; then
+      snapshots_count="$(avt_snapshot_count 2>/dev/null || printf '0')"
+    else
+      snapshots_count="0"
+    fi
+    if [[ "$snapshots_mode" == "700" || "$snapshots_mode" == "750" || "$snapshots_mode" == "755" ]]; then
+      avt_ok "Time Machine disponible: ${snapshots_count} snapshot(s), permisos ${snapshots_mode}"
+    else
+      avt_warn "Directorio de snapshots con permisos ${snapshots_mode}; se recomienda 700"
+    fi
+    if declare -F avt_snapshot_latest >/dev/null 2>&1 && last_snapshot="$(avt_snapshot_latest 2>/dev/null)"; then
+      avt_info "Último snapshot: ${last_snapshot}"
+    fi
+  else
+    avt_info "Sin snapshots todavía; se crearán automáticamente al modificar el entorno"
+  fi
+
+  if [[ -f "$AVT_HISTORY_FILE" ]]; then
+    local history_mode
+    history_mode="$(stat -c '%a' "$AVT_HISTORY_FILE" 2>/dev/null || printf 'desconocido')"
+    if [[ "$history_mode" == "600" ]]; then
+      avt_ok "Historial de acciones con permisos 600"
+    else
+      avt_warn "El historial de acciones tiene permisos ${history_mode}; se recomienda 600"
+    fi
   fi
 
   avt_ok "Self-check completado; no se instaló ni modificó nada"

@@ -20,6 +20,12 @@ source "${AVT_ROOT}/core/shell.sh"
 source "${AVT_ROOT}/core/opencode.sh"
 # shellcheck source=core/packages.sh
 source "${AVT_ROOT}/core/packages.sh"
+# shellcheck source=core/snapshots.sh
+source "${AVT_ROOT}/core/snapshots.sh"
+# shellcheck source=core/profiles.sh
+source "${AVT_ROOT}/core/profiles.sh"
+# shellcheck source=core/dashboard.sh
+source "${AVT_ROOT}/core/dashboard.sh"
 
 # Helper interactivo para elegir elementos de un array en manifiesto JSON
 avt_select_items() {
@@ -120,6 +126,7 @@ avt_select_group_items() {
 cmd_install() {
   local group="dev"
   local assume_yes="false"
+  local dry_run="false"
   local group_set="false"
   local arg
   while (($#)); do
@@ -127,8 +134,9 @@ cmd_install() {
     shift
     case "$arg" in
       --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
       --help|-h)
-        printf 'Uso: avt install [--yes] GRUPO\n'
+        printf 'Uso: avt install [--yes] [--dry-run] GRUPO\n'
         return 0
         ;;
       -* ) avt_err "Opción desconocida para install: ${arg}"; return 2 ;;
@@ -179,6 +187,24 @@ cmd_install() {
     done <<< "$selection"
   fi
 
+  local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_termux_bin[@]} + ${#selected_npm[@]} ))
+  if (( selected_count == 0 )); then
+    avt_warn "No se seleccionó ningún paquete de [${group}]; no se instaló nada."
+    return 0
+  fi
+
+  if [[ "$dry_run" == "true" ]]; then
+    avt_info "Simulación (--dry-run): no se modificará el entorno."
+    (( ${#selected_pkg[@]} == 0 )) || printf '  pkg   : %s\n' "${selected_pkg[*]}"
+    (( ${#selected_tur[@]} == 0 )) || printf '  TUR   : %s\n' "${selected_tur[*]}"
+    (( ${#selected_termux_bin[@]} == 0 )) || printf '  Termux: %s\n' "${selected_termux_bin[*]}"
+    (( ${#selected_npm[@]} == 0 )) || printf '  NPM   : %s\n' "${selected_npm[*]}"
+    if [[ "$(jq -r '.requires_glibc // false' "$manifest")" == "true" ]] || (( ${#selected_termux_bin[@]} > 0 )); then
+      printf '  glibc : se verificaría o prepararía glibc-runner + proot\n'
+    fi
+    return 0
+  fi
+
   if (( ${#selected_npm[@]} > 0 )); then
     if ! avt_has npm; then
       avt_err "Node.js/npm no está instalado. Ejecuta primero: avt install dev"
@@ -200,11 +226,8 @@ cmd_install() {
     done
   fi
 
-  local selected_count=$(( ${#selected_pkg[@]} + ${#selected_tur[@]} + ${#selected_termux_bin[@]} + ${#selected_npm[@]} ))
-  if (( selected_count == 0 )); then
-    avt_warn "No se seleccionó ningún paquete de [${group}]; no se instaló nada."
-    return 0
-  fi
+  local snapshot_id
+  snapshot_id="$(avt_snapshot_auto "install:${group}")"
 
   if (( ${#selected_pkg[@]} > 0 || ${#selected_tur[@]} > 0 || ${#selected_termux_bin[@]} > 0 )); then
     if ! avt_has pkg; then
@@ -214,6 +237,7 @@ cmd_install() {
     avt_info "Verificando repositorios de Termux..."
     if ! pkg update -y; then
       avt_err "No se pudieron actualizar los repositorios. Revisa tu conexión y ejecuta termux-change-repo para elegir otro mirror."
+      avt_history_add "install:${group}" fail "pkg update falló" "${snapshot_id:-}"
       return 1
     fi
   fi
@@ -227,8 +251,13 @@ cmd_install() {
     avt_info "Instalando vía pkg: ${selected_pkg[*]}"
     if ! pkg install -y "${selected_pkg[@]}"; then
       avt_err "Falló la instalación de paquetes: ${selected_pkg[*]}"
+      avt_history_add "install:${group}" fail "pkg install falló: ${selected_pkg[*]}" "${snapshot_id:-}"
       return 1
     fi
+    local recorded_name
+    for recorded_name in "${selected_pkg[@]}"; do
+      avt_state_add pkg "$recorded_name" || return 1
+    done
   fi
 
   if (( ${#selected_tur[@]} > 0 )); then
@@ -236,18 +265,27 @@ cmd_install() {
       avt_info "Habilitando tur-repo..."
       if ! pkg install -y tur-repo; then
         avt_err "No se pudo habilitar tur-repo."
+        avt_history_add "install:${group}" fail "no se pudo habilitar tur-repo" "${snapshot_id:-}"
         return 1
       fi
     fi
     if ! pkg install -y "${selected_tur[@]}"; then
       avt_err "Falló la instalación de paquetes TUR: ${selected_tur[*]}"
+      avt_history_add "install:${group}" fail "pkg TUR install falló: ${selected_tur[*]}" "${snapshot_id:-}"
       return 1
     fi
+    local recorded_tur
+    for recorded_tur in "${selected_tur[@]}"; do
+      avt_state_add tur_pkg "$recorded_tur" || return 1
+    done
   fi
 
   local selected_binary
   for selected_binary in "${selected_termux_bin[@]}"; do
-    avt_opencode_install_termux "$manifest" "$selected_binary" || return 1
+    if ! avt_binary_install_termux "$manifest" "$selected_binary"; then
+      avt_history_add "install:${group}" fail "binario Termux falló: ${selected_binary}" "${snapshot_id:-}"
+      return 1
+    fi
     avt_state_add termux_bin "$selected_binary" || return 1
   done
 
@@ -255,20 +293,14 @@ cmd_install() {
     avt_info "Instalando vía npm -g: ${selected_npm[*]}"
     if ! npm install -g "${selected_npm[@]}"; then
       avt_err "Falló la instalación de paquetes NPM: ${selected_npm[*]}"
+      avt_history_add "install:${group}" fail "npm install falló: ${selected_npm[*]}" "${snapshot_id:-}"
       return 1
     fi
+    local recorded_npm
+    for recorded_npm in "${selected_npm[@]}"; do
+      avt_state_add npm_global "$recorded_npm" || return 1
+    done
   fi
-
-  local recorded_name
-  for recorded_name in "${selected_pkg[@]}"; do
-    avt_state_add pkg "$recorded_name" || return 1
-  done
-  for recorded_name in "${selected_tur[@]}"; do
-    avt_state_add tur_pkg "$recorded_name" || return 1
-  done
-  for recorded_name in "${selected_npm[@]}"; do
-    avt_state_add npm_global "$recorded_name" || return 1
-  done
 
   # Optimizar heap de Node automáticamente si Node está disponible
   if (( selected_count > 0 )) && avt_has node && { [[ "$group" == "dev" ]] || (( ${#selected_npm[@]} > 0 )); }; then
@@ -277,11 +309,13 @@ cmd_install() {
     avt_env_inject "runtime" "export NODE_OPTIONS=\"--max-old-space-size=${heap_mb}\""
   fi
 
+  avt_history_add "install:${group}" ok "${selected_count} herramienta(s) solicitada(s)" "${snapshot_id:-}"
   avt_ok "Instalación del grupo '${group}' finalizada."
 }
 
 cmd_list() {
   local wide="false"
+  local json="false"
   local group=""
   local arg
 
@@ -290,8 +324,9 @@ cmd_list() {
     shift
     case "$arg" in
       --wide|-w) wide="true" ;;
+      --json) json="true" ;;
       --help|-h)
-        printf 'Uso: avt list [--wide] [grupo]\n'
+        printf 'Uso: avt list [--wide] [--json] [grupo]\n'
         return 0
         ;;
       -*)
@@ -305,11 +340,16 @@ cmd_list() {
     esac
   done
 
-  avt_list "$group" "$wide"
+  if [[ "$json" == "true" ]]; then
+    avt_inventory_json "$group"
+  else
+    avt_list "$group" "$wide"
+  fi
 }
 
 cmd_adopt() {
   local assume_yes="false"
+  local dry_run="false"
   local group=""
   local arg type name selection index
   local -a names=()
@@ -320,8 +360,9 @@ cmd_adopt() {
     shift
     case "$arg" in
       --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
       --help|-h)
-        printf 'Uso: avt adopt [--yes] [grupo] [NOMBRE...]\n'
+        printf 'Uso: avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...]\n'
         return 0
         ;;
       -*)
@@ -391,6 +432,11 @@ cmd_adopt() {
     printf '  %-24s %s\n' "${names[$index]}" "$(avt_source_label "${types[$index]}")"
   done
 
+  if [[ "$dry_run" == "true" ]]; then
+    avt_info "Simulación (--dry-run): no se registró nada."
+    return 0
+  fi
+
   local confirmed=0
   if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Continuar?"; then
     confirmed=0
@@ -401,16 +447,23 @@ cmd_adopt() {
     return 0
   fi
 
+  local snapshot_id
+  snapshot_id="$(avt_snapshot_auto "adopt")"
   for index in "${!names[@]}"; do
-    avt_state_add "${types[$index]}" "${names[$index]}" || return 1
+    avt_state_add "${types[$index]}" "${names[$index]}" "" true || {
+      avt_history_add "adopt" fail "no se pudo registrar ${names[$index]}" "${snapshot_id:-}"
+      return 1
+    }
   done
 
+  avt_history_add "adopt" ok "${#names[@]} herramienta(s)" "${snapshot_id:-}"
   avt_ok "Herramientas adoptadas; no se instaló ni descargó nada."
 }
 
 cmd_reconcile() {
   local apply="false"
   local assume_yes="false"
+  local dry_run="false"
   local group=""
   local arg type name selection index
   local -a names=()
@@ -422,8 +475,9 @@ cmd_reconcile() {
     case "$arg" in
       --apply) apply="true" ;;
       --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
       --help|-h)
-        printf 'Uso: avt reconcile [--apply] [--yes] [grupo]\n'
+        printf 'Uso: avt reconcile [--apply] [--yes] [--dry-run] [grupo]\n'
         return 0
         ;;
       -*)
@@ -436,6 +490,10 @@ cmd_reconcile() {
         ;;
     esac
   done
+
+  if [[ "$dry_run" == "true" ]]; then
+    apply="false"
+  fi
 
   avt_state_validate || return 1
   selection="$(avt_reconcile_entries "$group")" || return 1
@@ -467,15 +525,19 @@ cmd_reconcile() {
     return 0
   fi
 
+  local snapshot_id
+  snapshot_id="$(avt_snapshot_auto "reconcile")"
   for index in "${!names[@]}"; do
     avt_state_remove "${types[$index]}" "${names[$index]}" || return 1
   done
 
+  avt_history_add "reconcile" ok "${#names[@]} entrada(s) obsoleta(s) retirada(s)" "${snapshot_id:-}"
   avt_ok "Registro reconciliado; los paquetes del sistema no se modificaron."
 }
 
 cmd_uninstall() {
   local assume_yes="false"
+  local dry_run="false"
   local group=""
   local arg type name index
   local -a names=()
@@ -486,8 +548,9 @@ cmd_uninstall() {
     shift
     case "$arg" in
       --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
       --help|-h)
-        printf 'Uso: avt uninstall [--yes] [grupo] [NOMBRE...]\n'
+        printf 'Uso: avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...]\n'
         return 0
         ;;
       -*)
@@ -543,6 +606,11 @@ cmd_uninstall() {
     printf '  %-24s %s\n' "${names[$index]}" "$(avt_source_label "${types[$index]}")"
   done
 
+  if [[ "$dry_run" == "true" ]]; then
+    avt_info "Simulación (--dry-run): no se desinstaló ni modificó nada."
+    return 0
+  fi
+
   local confirmed=0
   if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Continuar?"; then
     confirmed=0
@@ -553,6 +621,8 @@ cmd_uninstall() {
     return 0
   fi
 
+  local snapshot_id
+  snapshot_id="$(avt_snapshot_auto "uninstall")"
   for index in "${!names[@]}"; do
     name="${names[$index]}"
     type="${types[$index]}"
@@ -561,6 +631,7 @@ cmd_uninstall() {
         if ! avt_has pkg; then avt_err "No se encontró pkg."; return 1; fi
         if ! pkg uninstall -y "$name"; then
           avt_err "No se pudo desinstalar: ${name}"
+          avt_history_add "uninstall" fail "pkg uninstall falló: ${name}" "${snapshot_id:-}"
           return 1
         fi
         ;;
@@ -568,12 +639,13 @@ cmd_uninstall() {
         if ! avt_has npm; then avt_err "No se encontró npm."; return 1; fi
         if ! npm uninstall -g "$name"; then
           avt_err "No se pudo desinstalar el paquete NPM: ${name}"
+          avt_history_add "uninstall" fail "npm uninstall falló: ${name}" "${snapshot_id:-}"
           return 1
         fi
         ;;
       termux_bin)
         local wrapper="${AVT_PREFIX}/bin/${name}"
-        if [[ -f "$wrapper" && ! -L "$wrapper" ]] && grep -Fq '# AVT_OPENCODE_WRAPPER' "$wrapper"; then
+        if avt_is_managed_wrapper "$wrapper" "$name"; then
           rm -f "$wrapper"
           avt_ok "Wrapper Avant eliminado: ${wrapper}"
         else
@@ -584,13 +656,16 @@ cmd_uninstall() {
     avt_state_remove "$type" "$name" || return 1
   done
 
+  avt_history_add "uninstall" ok "${#names[@]} herramienta(s)" "${snapshot_id:-}"
   avt_ok "Desinstalación finalizada. Las configuraciones personales se conservaron."
 }
 
 cmd_upgrade() {
   local assume_yes="false"
+  local dry_run="false"
   local system="false"
-  local arg type manifest
+  local all="false"
+  local arg type manifest name
   local -a names=()
   local -a types=()
 
@@ -599,10 +674,13 @@ cmd_upgrade() {
     shift
     case "$arg" in
       --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
       --system) system="true" ;;
+      --all) all="true" ;;
       --help|-h)
-        printf 'Uso: avt upgrade --system [--yes]\n'
-        printf '      avt upgrade [--yes] NOMBRE...\n'
+        printf 'Uso: avt upgrade --system [--yes] [--dry-run]\n'
+        printf '      avt upgrade --all [--yes] [--dry-run]\n'
+        printf '      avt upgrade [--yes] [--dry-run] NOMBRE...\n'
         return 0
         ;;
       -*)
@@ -616,12 +694,16 @@ cmd_upgrade() {
   avt_state_validate || return 1
 
   if [[ "$system" == "true" ]]; then
-    if (( ${#names[@]} > 0 )); then
-      avt_err "--system no admite nombres de paquetes."
+    if (( ${#names[@]} > 0 )) || [[ "$all" == "true" ]]; then
+      avt_err "--system no admite nombres de paquetes ni --all."
       return 2
     fi
     if ! avt_has pkg; then avt_err "No se encontró pkg."; return 1; fi
     avt_info "Termux usa lanzamiento continuo: la actualización de paquetes debe ser completa."
+    if [[ "$dry_run" == "true" ]]; then
+      avt_info "Simulación (--dry-run): se ejecutaría pkg update -y y pkg upgrade -y."
+      return 0
+    fi
     local confirmed=0
     if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Actualizar TODOS los paquetes de Termux?"; then
       confirmed=0
@@ -631,17 +713,43 @@ cmd_upgrade() {
       avt_info "Actualización cancelada."
       return 0
     fi
+    local snapshot_id
+    snapshot_id="$(avt_snapshot_auto "upgrade:system")"
     avt_info "Actualizando repositorios y paquetes de Termux..."
     if ! pkg update -y; then
       avt_err "No se pudieron actualizar los repositorios. Revisa tu conexión y mirror."
+      avt_history_add "upgrade:system" fail "pkg update falló" "${snapshot_id:-}"
       return 1
     fi
     if ! pkg upgrade -y; then
       avt_err "Falló la actualización de paquetes de Termux."
+      avt_history_add "upgrade:system" fail "pkg upgrade falló" "${snapshot_id:-}"
       return 1
     fi
+    avt_history_add "upgrade:system" ok "paquetes de Termux" "${snapshot_id:-}"
     avt_ok "Paquetes de Termux actualizados."
     return 0
+  fi
+
+  if [[ "$all" == "true" ]]; then
+    if (( ${#names[@]} > 0 )); then
+      avt_err "--all no admite nombres de paquetes."
+      return 2
+    fi
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      names+=("$name")
+      types+=("npm_global")
+    done < <(avt_state_entries npm_global)
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      names+=("$name")
+      types+=("termux_bin")
+    done < <(avt_state_entries termux_bin)
+    if (( ${#names[@]} == 0 )); then
+      avt_info "No hay herramientas NPM/OpenCode gestionadas para actualizar."
+      return 0
+    fi
   fi
 
   if (( ${#names[@]} == 0 )); then
@@ -649,19 +757,29 @@ cmd_upgrade() {
     return 2
   fi
 
-  for arg in "${names[@]}"; do
-    if ! type="$(avt_state_find_type "$arg")"; then
-      avt_err "${arg} no está registrado como instalado por Avant."
-      return 1
-    fi
-    case "$type" in
-      pkg|tur_pkg)
-        avt_err "Termux no admite actualizaciones parciales: usa avt upgrade --system."
-        return 2
-        ;;
-      npm_global|termux_bin) types+=("$type") ;;
-    esac
-  done
+  if [[ "$all" != "true" ]]; then
+    for arg in "${names[@]}"; do
+      if ! type="$(avt_state_find_type "$arg")"; then
+        avt_err "${arg} no está registrado como instalado por Avant."
+        return 1
+      fi
+      case "$type" in
+        pkg|tur_pkg)
+          avt_err "Termux no admite actualizaciones parciales: usa avt upgrade --system."
+          return 2
+          ;;
+        npm_global|termux_bin) types+=("$type") ;;
+      esac
+    done
+  fi
+
+  if [[ "$dry_run" == "true" ]]; then
+    avt_info "Simulación (--dry-run): no se actualizó nada."
+    for index in "${!names[@]}"; do
+      printf '  %-24s %s\n' "${names[$index]}" "$(avt_source_label "${types[$index]}")"
+    done
+    return 0
+  fi
 
   local confirmed=0
   if AVT_ASSUME_YES="$assume_yes" avt_confirm "¿Actualizar las herramientas seleccionadas?"; then
@@ -673,6 +791,8 @@ cmd_upgrade() {
     return 0
   fi
 
+  local snapshot_id
+  snapshot_id="$(avt_snapshot_auto "upgrade:tools")"
   for index in "${!names[@]}"; do
     arg="${names[$index]}"
     case "${types[$index]}" in
@@ -680,6 +800,7 @@ cmd_upgrade() {
         if ! avt_has npm; then avt_err "No se encontró npm."; return 1; fi
         if ! npm install -g "$arg"; then
           avt_err "No se pudo actualizar el paquete NPM: ${arg}"
+          avt_history_add "upgrade:tools" fail "npm ${arg}" "${snapshot_id:-}"
           return 1
         fi
         ;;
@@ -689,11 +810,15 @@ cmd_upgrade() {
           avt_err "No se encontró el manifiesto para ${arg}."
           return 1
         fi
-        avt_opencode_install_termux "$manifest" "$arg" || return 1
+        if ! avt_binary_install_termux "$manifest" "$arg"; then
+          avt_history_add "upgrade:tools" fail "binario ${arg}" "${snapshot_id:-}"
+          return 1
+        fi
         ;;
     esac
   done
 
+  avt_history_add "upgrade:tools" ok "${#names[@]} herramienta(s)" "${snapshot_id:-}"
   avt_ok "Actualización de herramientas finalizada."
 }
 
@@ -702,23 +827,34 @@ cmd_secrets() {
   shift || true
 
   case "$action" in
-    set)  avt_secrets_set "$@" ;;
-    list) avt_secrets_list ;;
+    set)    avt_secrets_set "$@" ;;
+    list)   avt_secrets_list ;;
+    remove) avt_secrets_remove "$@" ;;
+    check)  avt_secrets_check ;;
     menu)
-      if avt_has gum; then
+      if avt_has gum && avt_has_tty; then
         local choice
-        choice="$(gum choose "set  — Agregar o actualizar API key" "list — Ver claves guardadas (enmascaradas)" "volver")"
+        choice="$(gum choose \
+          "set    — Agregar o actualizar API key" \
+          "list   — Ver claves guardadas (enmascaradas)" \
+          "check  — Verificar formato y permisos" \
+          "remove — Eliminar una clave" \
+          "volver")" || return 0
         case "$choice" in
-          set*)  avt_secrets_set ;;
-          list*) avt_secrets_list ;;
-          *)     return 0 ;;
+          set*)    avt_secrets_set ;;
+          list*)   avt_secrets_list ;;
+          check*)  avt_secrets_check ;;
+          remove*) avt_secrets_remove ;;
+          *)       return 0 ;;
         esac
       else
         avt_secrets_list
       fi
       ;;
+    --help|-h)
+      printf 'Uso: avt secrets [set [NOMBRE]|list|check|remove NOMBRE]\n' ;;
     *)
-      avt_err "Uso: avt secrets [set|list]"
+      avt_err "Uso: avt secrets [set|list|check|remove]"
       exit 1
       ;;
   esac
@@ -729,6 +865,9 @@ cmd_shell() {
   shift || true
 
   case "$action" in
+    --help|-h)
+      printf 'Uso: avt shell [setup|status|restore|font install [archivo.ttf]|font set <archivo.ttf>|font restore]\n'
+      return 0 ;;
     setup)   (($# == 0)) || { avt_err "Uso: avt shell setup"; return 2; }; avt_shell_setup ;;
     status)  (($# == 0)) || { avt_err "Uso: avt shell status"; return 2; }; avt_shell_status ;;
     restore) (($# == 0)) || { avt_err "Uso: avt shell restore"; return 2; }; avt_shell_restore ;;
@@ -750,9 +889,82 @@ cmd_shell() {
 }
 
 cmd_doctor() {
-  avt_doctor
-  local glibc_mode
+  local json="false" arg
+  while (($#)); do
+    arg="$1"; shift
+    case "$arg" in
+      --json) json="true" ;;
+      --help|-h) printf 'Uso: avt doctor [--json]\n'; return 0 ;;
+      *) avt_err "Opción desconocida para doctor: ${arg}"; return 2 ;;
+    esac
+  done
+
+  local glibc_mode wrapper_mode="no detectado"
   glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
+  if [[ -x "${AVT_PREFIX}/bin/opencode" ]]; then
+    if avt_is_managed_wrapper "${AVT_PREFIX}/bin/opencode" "opencode"; then
+      wrapper_mode="Avant"
+    else
+      wrapper_mode="sistema"
+    fi
+  fi
+
+  if [[ "$json" == "true" ]]; then
+    local arch release ram_mb node_heap base_json optional_json secret_ok=false secret_mode="" snap_count
+    arch="$(uname -m)"
+    release="${TERMUX_APK_RELEASE:-no detectado}"
+    ram_mb="$(awk '/^MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || printf '0')"
+    [[ "$ram_mb" =~ ^[0-9]+$ ]] || ram_mb=0
+    node_heap="$(avt_calc_node_ram_mb)"
+    snap_count="$(avt_snapshot_count)"
+    if [[ -f "$AVT_SECRETS_FILE" ]]; then
+      secret_mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"
+      [[ "$secret_mode" == "600" ]] && secret_ok=true
+    fi
+    local tool available
+    base_json='{}'
+    for tool in git jq curl gum fzf tar sha256sum; do
+      if avt_has "$tool"; then available=true; else available=false; fi
+      base_json="$(jq --arg t "$tool" --argjson a "$available" '.[$t] = $a' <<< "$base_json")"
+    done
+    optional_json='{}'
+    for tool in node pnpm npm python uv zsh grun proot; do
+      if avt_has "$tool"; then available=true; else available=false; fi
+      optional_json="$(jq --arg t "$tool" --argjson a "$available" '.[$t] = $a' <<< "$optional_json")"
+    done
+    jq -n \
+      --arg version "${AVT_VERSION:-}" \
+      --arg arch "$arch" \
+      --arg termux_release "$release" \
+      --arg prefix "$AVT_PREFIX" \
+      --argjson ram_mb "$ram_mb" \
+      --argjson node_heap_mb "$node_heap" \
+      --arg glibc_mode "$glibc_mode" \
+      --arg opencode "$wrapper_mode" \
+      --argjson base "$base_json" \
+      --argjson optional "$optional_json" \
+      --argjson secrets_configured "$([[ -f "$AVT_SECRETS_FILE" ]] && printf true || printf false)" \
+      --argjson secrets_ok "$secret_ok" \
+      --arg secrets_mode "$secret_mode" \
+      --argjson snapshots "$snap_count" \
+      '{
+        version: $version,
+        arch: $arch,
+        termux_release: $termux_release,
+        prefix: $prefix,
+        ram_mb: $ram_mb,
+        node_heap_mb: $node_heap_mb,
+        glibc_mode: $glibc_mode,
+        opencode: $opencode,
+        base_tools: $base,
+        optional_tools: $optional,
+        secrets: {configured: $secrets_configured, permissions_ok: $secrets_ok, mode: $secrets_mode},
+        snapshots: $snapshots
+      }'
+    return 0
+  fi
+
+  avt_doctor
   printf '  Modo glibc   : %s\n' "$glibc_mode"
   if [[ -f "$AVT_SECRETS_FILE" ]]; then
     avt_ok "Bóveda de secretos activa (chmod 600)"
@@ -762,88 +974,174 @@ cmd_doctor() {
 }
 
 cmd_tui() {
-  if ! avt_has gum; then
-    cmd_help
-    exit 0
+  avt_dashboard_run
+}
+
+cmd_onboarding() {
+  avt_onboarding_run "$@"
+}
+
+cmd_export() {
+  local output="avant.profile.json"
+  local to_stdout="false"
+  local arg
+  while (($#)); do
+    arg="$1"; shift
+    case "$arg" in
+      --stdout) to_stdout="true" ;;
+      --output|-o)
+        [[ $# -ge 1 ]] || { avt_err "--output requiere una ruta"; return 2; }
+        output="$1"; shift ;;
+      --output=*) output="${arg#--output=}" ;;
+      --help|-h)
+        printf 'Uso: avt export [--output ARCHIVO | --stdout]\n'
+        return 0 ;;
+      -*) avt_err "Opción desconocida para export: ${arg}"; return 2 ;;
+      *) output="$arg" ;;
+    esac
+  done
+
+  if [[ "$to_stdout" == "true" ]]; then
+    avt_profile_export_json
+    return $?
   fi
+  local parent tmp
+  parent="$(dirname "$output")"
+  mkdir -p "$parent"
+  tmp="$(mktemp "${output}.XXXXXX")"
+  if ! avt_profile_export_json > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  chmod 644 "$tmp"
+  mv "$tmp" "$output"
+  avt_history_add "export" ok "profile=${output}" ""
+  avt_ok "Perfil exportado en ${output} (sin secretos)."
+  avt_ui_hint "Simula su aplicación con: avt apply --dry-run ${output}"
+}
 
-  gum style --border rounded --padding "0 2" --border-foreground 39 \
-    "AVANT TERMUX (avt) v${AVT_VERSION}" \
-    "Workspace modular de desarrollo móvil"
+cmd_apply() {
+  local assume_yes="false"
+  local dry_run="false"
+  local file=""
+  local arg
+  while (($#)); do
+    arg="$1"; shift
+    case "$arg" in
+      --yes|-y) assume_yes="true" ;;
+      --dry-run) dry_run="true" ;;
+      --help|-h)
+        printf 'Uso: avt apply [--dry-run] [--yes] [ARCHIVO]\n'
+        return 0 ;;
+      -*) avt_err "Opción desconocida para apply: ${arg}"; return 2 ;;
+      *)
+        [[ -z "$file" ]] || { avt_err "Solo se admite un perfil por ejecución."; return 2; }
+        file="$arg" ;;
+    esac
+  done
+  if [[ -z "$file" ]]; then
+    file="avant.profile.json"
+  fi
+  avt_profile_apply "$file" "$assume_yes" "$dry_run"
+}
 
-  local action
-  action="$(gum choose \
-    "init         — Crear proyecto Node/TS con pnpm + AGENTS.md" \
-    "install dev  — Instalar stack base (Node, Neovim, gh, Zsh)" \
-    "install ai   — Instalar agentes IA + soporte glibc/proot" \
-    "install python — Instalar Python + uv (opcional)" \
-    "install terminal — Instalar utilidades CLI opcionales" \
-    "install shell — Instalar dependencias de Zsh" \
-    "list          — Inventario de herramientas instaladas" \
-    "adopt         — Adoptar herramientas detectadas" \
-    "reconcile     — Revisar registros obsoletos" \
-    "upgrade       — Actualizar herramientas gestionadas" \
-    "uninstall     — Retirar herramientas gestionadas" \
-    "shell setup   — Configurar Zsh, Oh My Zsh, Powerlevel10k y banner" \
-    "shell status  — Mostrar estado de Zsh y fuente" \
-    "shell font install — Instalar Nerd Font incluida" \
-    "update       — Actualizar instalación administrada" \
-    "secrets      — Gestionar API keys de forma segura" \
-    "doctor       — Diagnosticar Termux, RAM y runtime" \
-    "self-check   — Verificar la instalación sin cambiar nada" \
-    "salir")"
-
-  case "$action" in
-    init*)          avt_init_run ;;
-    "install dev"*) cmd_install "dev" ;;
-    "install ai"*)  cmd_install "ai" ;;
-    "install python"*) cmd_install "python" ;;
-    "install terminal"*) cmd_install "terminal" ;;
-    "install shell"*)    cmd_install "shell" ;;
-    list*)               cmd_list ;;
-    adopt*)              cmd_adopt ;;
-    reconcile*)          cmd_reconcile ;;
-    upgrade*)            cmd_upgrade ;;
-    uninstall*)          cmd_uninstall ;;
-    "shell setup"*)      cmd_shell setup ;;
-    "shell status"*)     cmd_shell status ;;
-    "shell font install"*) cmd_shell font install ;;
-    update*)             avt_update_self ;;
-    secrets*)       cmd_secrets ;;
-    doctor*)        cmd_doctor ;;
-    self-check*)    avt_self_check ;;
-    *)              exit 0 ;;
-  esac
+cmd_run() {
+  local arg
+  if (( $# > 0 )); then
+    case "$1" in
+      --help|-h)
+        printf 'Uso: avt run <herramienta> [argumentos...]\n'
+        return 0 ;;
+    esac
+  fi
+  avt_run_with_secrets "$@"
 }
 
 cmd_help() {
+  if (( $# > 0 )); then
+    case "$1" in
+      install) cmd_install --help ;;
+      list|ls) cmd_list --help ;;
+      adopt) cmd_adopt --help ;;
+      reconcile) cmd_reconcile --help ;;
+      upgrade) cmd_upgrade --help ;;
+      uninstall|remove) cmd_uninstall --help ;;
+      snapshot) cmd_snapshot --help ;;
+      history) cmd_history --help ;;
+      logs) cmd_logs --help ;;
+      rollback) cmd_rollback --help ;;
+      export) cmd_export --help ;;
+      apply) cmd_apply --help ;;
+      run) cmd_run --help ;;
+      mode) cmd_mode --help ;;
+      status) cmd_status --help ;;
+      doctor) cmd_doctor --help ;;
+      secrets) cmd_secrets --help ;;
+      shell) cmd_shell --help ;;
+      completions) cmd_completions --help ;;
+      *) avt_err "No hay ayuda específica para: $1"; return 1 ;;
+    esac
+    return 0
+  fi
+
   cat <<EOF
 Avant Termux (avt) v${AVT_VERSION}
 
-Uso:
-  avt                             Abre el menú interactivo táctil
+Panel guiado:
+  avt                             Abre el dashboard guiado (modo por defecto)
+  avt onboarding [--skip]         Asistente de primera ejecución
+  avt mode [guided|expert]        Consulta o cambia el modo del panel
+
+Proyectos y herramientas:
   avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
   avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
-  avt install [--yes] GRUPO       Instala dev, ai, python, shell o terminal
-  avt list [--wide] [grupo]       Muestra inventario compacto o extendido
-  avt adopt [--yes] [grupo] [NOMBRE...] Adopta herramientas ya instaladas
-  avt reconcile [--apply] [--yes] [grupo] Revisa o limpia registros obsoletos
-  avt upgrade --system [--yes]    Actualiza todos los paquetes de Termux
-  avt upgrade [--yes] NOMBRE...   Actualiza herramientas NPM/OpenCode gestionadas
-  avt uninstall [--yes] [grupo] [NOMBRE...] Retira herramientas gestionadas por Avant
+  avt install [--yes] [--dry-run] GRUPO  Instala dev, ai, python, shell o terminal
+  avt list [--wide] [--json] [grupo]     Inventario compacto, extendido o JSON
+  avt status [--json]             Resumen de salud del entorno
+  avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...] Adopta herramientas ya instaladas
+  avt reconcile [--apply] [--yes] [--dry-run] [grupo] Revisa o limpia registros obsoletos
+  avt upgrade --system [--yes] [--dry-run] Actualiza todos los paquetes de Termux
+  avt upgrade --all [--yes] [--dry-run]    Actualiza herramientas NPM/OpenCode gestionadas
+  avt upgrade [--yes] [--dry-run] NOMBRE... Actualiza herramientas concretas
+  avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...] Retira herramientas gestionadas
+
+Time Machine y perfiles:
+  avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]
+  avt rollback [--dry-run] [--packages] [--yes] [ID] Restaura configuración/registro
+  avt history [--json] [N]        Historial de acciones
+  avt logs [N]                    Logs recientes (--path muestra la ruta)
+  avt export [--stdout] [--output ARCHIVO] Exporta perfil reproducible sin secretos
+  avt apply [--dry-run] [--yes] [ARCHIVO]  Aplica perfil con simulación previa
+
+Shell, secretos y diagnóstico:
   avt shell setup|status|restore   Configura o revisa Zsh sin perder la copia previa
   avt shell font install           Instala Meslo Nerd Font incluida
   avt shell font set <archivo.ttf> Instala una fuente propia con respaldo
   avt shell font restore           Restaura la fuente anterior
-  avt update                      Actualiza la instalación administrada a un tag estable
-  avt secrets [set|list]          Gestiona API keys con permisos chmod 600
-  avt doctor                      Audita Termux, RAM, glibc y herramientas
+  avt secrets set [NOMBRE]        Guarda una API key (chmod 600)
+  avt secrets list|check|remove NOMBRE  Lista, verifica o elimina claves
+  avt run <herramienta> [args]    Ejecuta con secretos solo en ese proceso hijo
+  avt doctor [--json]             Audita Termux, RAM, glibc y herramientas
   avt self-check                  Verifica la instalación sin modificar nada
+  avt completions bash|zsh        Genera script de autocompletado
+  avt update                      Actualiza la instalación administrada a un tag estable
   avt version                     Muestra la versión instalada
 EOF
 }
 
 main() {
+  while (($#)); do
+    case "$1" in
+      --plain)     export AVT_PLAIN=1 ;;
+      --no-color)  export NO_COLOR=1 ;;
+      --expert)    export AVT_UI=expert ;;
+      --guided)    export AVT_UI=guided ;;
+      --verbose)   export AVT_VERBOSE=1 ;;
+      --)          shift; break ;;
+      *)           break ;;
+    esac
+    shift
+  done
   local subcmd="${1:-}"
   shift || true
 
@@ -852,17 +1150,28 @@ main() {
     init)     avt_init_run "$@" ;;
     install)  cmd_install "$@" ;;
     list|ls)  cmd_list "$@" ;;
+    status)   cmd_status "$@" ;;
+    mode)     cmd_mode "$@" ;;
+    onboarding) cmd_onboarding "$@" ;;
     adopt)    cmd_adopt "$@" ;;
     reconcile) cmd_reconcile "$@" ;;
     upgrade)  cmd_upgrade "$@" ;;
     uninstall|remove) cmd_uninstall "$@" ;;
+    snapshot) cmd_snapshot "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    history)  cmd_history "$@" ;;
+    logs)     cmd_logs "$@" ;;
+    export)   cmd_export "$@" ;;
+    apply)    cmd_apply "$@" ;;
+    run)      cmd_run "$@" ;;
+    completions) cmd_completions "$@" ;;
     shell)    cmd_shell "$@" ;;
     update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;
-    doctor)   cmd_doctor ;;
+    doctor)   cmd_doctor "$@" ;;
     self-check|selfcheck|check) avt_self_check ;;
     version|-v|--version) printf 'avt v%s\n' "$AVT_VERSION" ;;
-    help|-h|--help) cmd_help ;;
+    help|-h|--help) cmd_help "$@" ;;
     *)
       avt_err "Subcomando desconocido: ${subcmd}"
       cmd_help

@@ -7,11 +7,18 @@ avt_config_set() {
   local key="$1"
   local val="$2"
   mkdir -p "$AVT_CONFIG_DIR"
-  [[ -f "$AVT_CONFIG_FILE" ]] || printf '{}\n' > "$AVT_CONFIG_FILE"
+  if [[ ! -f "$AVT_CONFIG_FILE" ]]; then
+    (umask 077 && printf '{}\n' > "$AVT_CONFIG_FILE")
+    chmod 600 "$AVT_CONFIG_FILE"
+  fi
 
   local tmp_file
-  tmp_file="$(mktemp)"
-  jq --arg k "$key" --arg v "$val" '.[$k] = $v' "$AVT_CONFIG_FILE" > "$tmp_file"
+  tmp_file="$(umask 077 && mktemp "${AVT_CONFIG_FILE}.XXXXXX")"
+  if ! jq --arg k "$key" --arg v "$val" '.[$k] = $v' "$AVT_CONFIG_FILE" > "$tmp_file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  chmod 600 "$tmp_file"
   mv "$tmp_file" "$AVT_CONFIG_FILE"
 }
 

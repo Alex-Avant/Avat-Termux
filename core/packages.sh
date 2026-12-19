@@ -4,27 +4,70 @@ set -Eeuo pipefail
 AVT_STATE_FILE="${AVT_CONFIG_DIR}/installed.json"
 AVT_STATE_TYPES=(pkg tur_pkg termux_bin npm_global)
 
+avt_state_now() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+avt_state_migrate_v1() {
+  local tmp_file ts
+  ts="$(avt_state_now)"
+  tmp_file="$(umask 077 && mktemp "${AVT_STATE_FILE}.XXXXXX")"
+  if ! jq --arg ts "$ts" '
+    .version = 2
+    | .updated_at = $ts
+    | .packages = ((.packages // {})
+        | with_entries(
+            .key as $type
+            | .value = (reduce ((.value // [])[]) as $name ({};
+                .[$name] = {
+                  installed_at: $ts,
+                  updated_at: $ts,
+                  source: $type,
+                  version: "",
+                  group: "",
+                  adopted: false,
+                  migrated: true
+                }))
+          ))
+    | .packages = ({pkg: {}, tur_pkg: {}, termux_bin: {}, npm_global: {}} + .packages)
+    | .packages |= with_entries(select(.key == "pkg" or .key == "tur_pkg" or .key == "termux_bin" or .key == "npm_global"))
+  ' "$AVT_STATE_FILE" > "$tmp_file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  chmod 600 "$tmp_file"
+  mv "$tmp_file" "$AVT_STATE_FILE"
+}
+
 avt_state_init() {
-  local tmp_file
+  local tmp_file version
 
   mkdir -p "$AVT_CONFIG_DIR"
   if [[ ! -f "$AVT_STATE_FILE" ]]; then
     tmp_file="$(umask 077 && mktemp "${AVT_STATE_FILE}.XXXXXX")"
-    jq -n '{version:1,packages:{pkg:[],tur_pkg:[],termux_bin:[],npm_global:[]}}' > "$tmp_file"
+    jq -n --arg ts "$(avt_state_now)" \
+      '{version:2,updated_at:$ts,packages:{pkg:{},tur_pkg:{},termux_bin:{},npm_global:{}}}' > "$tmp_file"
     chmod 600 "$tmp_file"
     mv "$tmp_file" "$AVT_STATE_FILE"
+    return 0
   fi
-  chmod 600 "$AVT_STATE_FILE"
+
+  chmod 600 "$AVT_STATE_FILE" 2>/dev/null || true
+  version="$(jq -r '.version // empty' "$AVT_STATE_FILE" 2>/dev/null || true)"
+  if [[ "$version" == "1" ]]; then
+    avt_state_migrate_v1
+  fi
 }
 
 avt_state_validate() {
   avt_state_init
   if ! jq -e '
-    type == "object" and .version == 1 and (.packages | type == "object") and
-    ((.packages.pkg | type) == "array" and
-     (.packages.tur_pkg | type) == "array" and
-     (.packages.termux_bin | type) == "array" and
-     (.packages.npm_global | type) == "array")
+    def validmap: type == "object" and (to_entries | all(.value | type == "object"));
+    type == "object" and .version == 2 and (.packages | type == "object") and
+    ((.packages.pkg | validmap) and
+     (.packages.tur_pkg | validmap) and
+     (.packages.termux_bin | validmap) and
+     (.packages.npm_global | validmap))
   ' "$AVT_STATE_FILE" >/dev/null 2>&1; then
     avt_err "El registro de paquetes Avant no es válido: ${AVT_STATE_FILE}"
     return 1
@@ -35,11 +78,18 @@ avt_state_write() {
   local filter="$1"
   local type="$2"
   local name="$3"
-  local tmp_file
+  local extra="${4:-}"
+  local tmp_file ts
+
+  [[ -n "$extra" ]] || extra='{}'
 
   avt_state_validate || return 1
+  ts="$(avt_state_now)"
   tmp_file="$(umask 077 && mktemp "${AVT_STATE_FILE}.XXXXXX")"
-  jq --arg t "$type" --arg n "$name" "$filter" "$AVT_STATE_FILE" > "$tmp_file"
+  if ! jq --arg t "$type" --arg n "$name" --arg ts "$ts" --argjson extra "$extra" "$filter" "$AVT_STATE_FILE" > "$tmp_file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
   chmod 600 "$tmp_file"
   mv "$tmp_file" "$AVT_STATE_FILE"
 }
@@ -47,13 +97,37 @@ avt_state_write() {
 avt_state_add() {
   local type="$1"
   local name="$2"
+  local version="${3:-}"
+  local adopted="${4:-false}"
+  local group="" manifest
 
   case "$type" in
     pkg|tur_pkg|termux_bin|npm_global) ;;
     *) avt_err "Tipo de paquete desconocido: ${type}"; return 2 ;;
   esac
   [[ -n "$name" ]] || return 2
-  avt_state_write '.packages[$t] = ((.packages[$t] // []) + [$n] | unique)' "$type" "$name"
+  [[ "$adopted" == "true" ]] || adopted="false"
+
+  manifest="$(avt_registry_manifest_for "$type" "$name" || true)"
+  if [[ -n "$manifest" ]]; then
+    group="$(jq -r '.group // ""' "$manifest" 2>/dev/null || true)"
+  fi
+
+  avt_state_write '
+    .packages[$t][$n] = (
+      ((.packages[$t][$n] // {}) + {
+        source: $t,
+        version: $extra.version,
+        group: $extra.group,
+        adopted: $extra.adopted,
+        updated_at: $ts
+      })
+      | .installed_at = (if (.installed_at // "") == "" then $ts else .installed_at end)
+    )
+    | .updated_at = $ts
+  ' "$type" "$name" \
+    "$(jq -cn --arg version "$version" --arg group "$group" --argjson adopted "$adopted" \
+      '{version:$version,group:$group,adopted:$adopted}')"
 }
 
 avt_state_remove() {
@@ -64,7 +138,10 @@ avt_state_remove() {
     pkg|tur_pkg|termux_bin|npm_global) ;;
     *) avt_err "Tipo de paquete desconocido: ${type}"; return 2 ;;
   esac
-  avt_state_write '.packages[$t] = ((.packages[$t] // []) | map(select(. != $n)))' "$type" "$name"
+  avt_state_write '
+    .packages[$t] = ((.packages[$t] // {}) | del(.[$n]))
+    | .updated_at = $ts
+  ' "$type" "$name"
 }
 
 avt_state_has() {
@@ -72,14 +149,26 @@ avt_state_has() {
   local name="$2"
 
   avt_state_validate || return 1
-  jq -e --arg t "$type" --arg n "$name" '((.packages[$t] // []) | index($n)) != null' "$AVT_STATE_FILE" >/dev/null
+  jq -e --arg t "$type" --arg n "$name" '((.packages[$t] // {}) | has($n))' "$AVT_STATE_FILE" >/dev/null
 }
 
 avt_state_entries() {
   local type="$1"
 
   avt_state_validate || return 1
-  jq -r --arg t "$type" '(.packages[$t] // [])[]' "$AVT_STATE_FILE"
+  jq -r --arg t "$type" '(.packages[$t] // {}) | keys[]' "$AVT_STATE_FILE"
+}
+
+avt_state_summary_json() {
+  avt_state_validate || return 1
+  jq -c '
+    {
+      pkg: ((.packages.pkg // {}) | keys),
+      tur_pkg: ((.packages.tur_pkg // {}) | keys),
+      termux_bin: ((.packages.termux_bin // {}) | keys),
+      npm_global: ((.packages.npm_global // {}) | keys)
+    }
+  ' "$AVT_STATE_FILE"
 }
 
 avt_state_find_type() {
@@ -143,6 +232,26 @@ avt_is_protected_package() {
   return 1
 }
 
+avt_binary_wrapper_marker() {
+  local name="$1"
+  if [[ "$name" == "opencode" ]]; then
+    printf '# AVT_OPENCODE_WRAPPER\n'
+  else
+    printf '# AVT_BINARY_WRAPPER: %s\n' "$name"
+  fi
+}
+
+avt_is_managed_wrapper() {
+  local wrapper="$1"
+  local name="${2:-}"
+  [[ -f "$wrapper" && ! -L "$wrapper" ]] || return 1
+  if [[ -n "$name" ]]; then
+    grep -Fqx "$(avt_binary_wrapper_marker "$name")" "$wrapper"
+  else
+    grep -Eq '^# AVT_(OPENCODE_WRAPPER|BINARY_WRAPPER: .+)$' "$wrapper"
+  fi
+}
+
 avt_package_is_installed() {
   local type="$1"
   local name="$2"
@@ -160,7 +269,7 @@ avt_package_is_installed() {
       ;;
     termux_bin)
       local wrapper="${AVT_PREFIX}/bin/${name}"
-      [[ -f "$wrapper" && ! -L "$wrapper" ]] && grep -Fq '# AVT_OPENCODE_WRAPPER' "$wrapper"
+      avt_is_managed_wrapper "$wrapper" "$name"
       ;;
     *)
       return 1
@@ -182,6 +291,7 @@ avt_managed_entries() {
         [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
         desc="$(avt_registry_description "$type" "$name")"
       else
+        [[ -z "$group" ]] || continue
         desc="registrado sin descripción"
       fi
       printf '%s\t%s\t%s\n' "$type" "$name" "$desc"
@@ -301,6 +411,16 @@ avt_status_code() {
   else
     printf 'Falta\n'
   fi
+}
+
+avt_status_code_machine() {
+  case "$1" in
+    Avant)   printf 'managed\n' ;;
+    'Avant*') printf 'stale\n' ;;
+    Externo) printf 'external\n' ;;
+    Falta)   printf 'missing\n' ;;
+    *)       printf '%s\n' "$1" ;;
+  esac
 }
 
 avt_status_description() {
@@ -484,4 +604,50 @@ avt_list() {
       done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
     done
   done
+}
+
+avt_inventory_json() {
+  local group="${1:-}"
+  local manifest manifest_group description type listed_name item_desc source status status_code managed installed
+  local -a items=()
+
+  avt_state_validate || return 1
+  if [[ -n "$group" && ! -f "${AVT_ROOT}/registry/${group}.json" ]]; then
+    avt_err "No existe el grupo: ${group}"
+    return 1
+  fi
+
+  for manifest in "${AVT_ROOT}"/registry/*.json; do
+    [[ -f "$manifest" ]] || continue
+    manifest_group="$(jq -r '.group // ""' "$manifest")"
+    [[ -z "$group" || "$manifest_group" == "$group" ]] || continue
+    description="$(jq -r '.description // ""' "$manifest")"
+    for type in "${AVT_STATE_TYPES[@]}"; do
+      while IFS=$'\t' read -r listed_name item_desc; do
+        [[ -n "$listed_name" ]] || continue
+        status="$(avt_status_code "$type" "$listed_name")"
+        status_code="$(avt_status_code_machine "$status")"
+        if avt_state_has "$type" "$listed_name"; then managed=true; else managed=false; fi
+        if avt_package_is_installed "$type" "$listed_name"; then installed=true; else installed=false; fi
+        items+=("$(jq -cn \
+          --arg group "$manifest_group" \
+          --arg group_description "$description" \
+          --arg type "$type" \
+          --arg name "$listed_name" \
+          --arg desc "$item_desc" \
+          --arg source "$(avt_source_label "$type")" \
+          --arg status "$status" \
+          --arg status_code "$status_code" \
+          --argjson managed "$managed" \
+          --argjson installed "$installed" \
+          '{group:$group, group_description:$group_description, type:$type, name:$name, desc:$desc, source:$source, status:$status, status_code:$status_code, managed:$managed, installed:$installed}')")
+      done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
+    done
+  done
+
+  if (( ${#items[@]} == 0 )); then
+    jq -n --arg version "$AVT_VERSION" '{version:$version, items:[]}'
+  else
+    printf '%s\n' "${items[@]}" | jq -s --arg version "$AVT_VERSION" '{version:$version, items:.}'
+  fi
 }

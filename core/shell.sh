@@ -224,6 +224,10 @@ avt_shell_setup() {
   local omz_dir="${AVT_ZSH_DIR:-${HOME}/.oh-my-zsh}"
   local theme_dir="${omz_dir}/custom/themes/powerlevel10k"
   local banner_file="${AVT_CONFIG_DIR}/banner.zsh"
+  local snapshot_id=""
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "shell:setup")"
+  fi
 
   if [[ -e "$omz_dir" ]]; then
     if [[ ! -f "${omz_dir}/oh-my-zsh.sh" ]]; then
@@ -269,6 +273,9 @@ avt_shell_setup() {
   if [[ ! -f "${HOME}/.p10k.zsh" ]]; then
     avt_info "Tras aplicar una Nerd Font, ejecuta 'p10k configure' para crear ~/.p10k.zsh."
   fi
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "shell:setup" ok "Zsh + Powerlevel10k + banner" "${snapshot_id:-}"
+  fi
 }
 
 avt_shell_status() {
@@ -306,6 +313,11 @@ avt_shell_restore() {
     return 1
   fi
 
+  local snapshot_id=""
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "shell:restore")"
+  fi
+
   local backup_path
   IFS= read -r backup_path < "$marker_file"
   if [[ "$backup_path" == "__AVT_ABSENT__" ]]; then
@@ -338,6 +350,9 @@ avt_shell_restore() {
   fi
 
   rm -f "$marker_file"
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "shell:restore" ok "configuración previa de .zshrc" "${snapshot_id:-}"
+  fi
   avt_ok "Configuración Zsh restaurada. Oh My Zsh, Powerlevel10k y la fuente se mantienen instalados."
 }
 
@@ -367,6 +382,11 @@ avt_shell_font_set() {
     return 0
   fi
 
+  local snapshot_id=""
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "shell:font")"
+  fi
+
   local backup_value marker_tmp
   if [[ -e "$target_file" ]]; then
     local backup_dir="${AVT_CONFIG_DIR}/backups"
@@ -383,6 +403,9 @@ avt_shell_font_set() {
 
   cp "$source_file" "$target_file"
   chmod 644 "$target_file"
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "shell:font" ok "fuente instalada en ${target_file}" "${snapshot_id:-}"
+  fi
   avt_ok "Fuente instalada en ${target_file}; reinicia Termux para aplicarla."
 }
 
@@ -408,6 +431,11 @@ avt_shell_font_restore() {
     return 1
   fi
 
+  local snapshot_id=""
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "shell:font-restore")"
+  fi
+
   local backup_path
   IFS= read -r backup_path < "$marker_file"
   if [[ -f "$target_file" ]]; then
@@ -428,5 +456,8 @@ avt_shell_font_restore() {
   fi
 
   rm -f "$marker_file"
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "shell:font-restore" ok "fuente anterior restaurada" "${snapshot_id:-}"
+  fi
   avt_ok "Fuente anterior restaurada. Reinicia Termux para aplicarla."
 }

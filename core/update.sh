@@ -74,15 +74,28 @@ avt_update_self() {
     return 0
   fi
 
+  local snapshot_id=""
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "framework:update")"
+  fi
   avt_info "Actualizando Avant Termux de ${current_tag} a ${latest_tag}..."
   if ! git -C "$AVT_ROOT" fetch --quiet --depth 1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"; then
     avt_err "No se pudo descargar ${latest_tag}."
+    if declare -F avt_history_add >/dev/null 2>&1; then
+      avt_history_add "framework:update" fail "fetch ${latest_tag}" "${snapshot_id:-}"
+    fi
     return 1
   fi
   if ! git -C "$AVT_ROOT" checkout --quiet --detach "$latest_tag"; then
     avt_err "No se pudo cambiar al tag ${latest_tag}."
+    if declare -F avt_history_add >/dev/null 2>&1; then
+      avt_history_add "framework:update" fail "checkout ${latest_tag}" "${snapshot_id:-}"
+    fi
     return 1
   fi
 
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "framework:update" ok "${current_tag} -> ${latest_tag}" "${snapshot_id:-}"
+  fi
   avt_ok "Framework actualizado a ${latest_tag}. Reinicia la sesión de avt para cargar la nueva versión."
 }

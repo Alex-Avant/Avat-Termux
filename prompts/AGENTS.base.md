@@ -12,6 +12,8 @@
 2. **Evita dependencias con compilación nativa C/C++ pesada** (`node-gyp`, `sharp`, `better-sqlite3`, binarios SWC/Turbopack no soportados en Android) salvo confirmación explícita. Prioriza librerías pure-JS/TS o WASM.
 3. **Next.js en Termux:** si el proyecto usa Next.js y Turbopack falla por binario nativo en Android, ejecuta el servidor con `next dev --webpack`.
 4. **Sistema de archivos:** nunca sugieras mover `node_modules` a `/sdcard` o `~/storage/shared` (el almacenamiento compartido bloquea symlinks de `pnpm` y permisos de ejecución).
+5. **Sin privilegios:** nunca uses `sudo`, `su`, root, `systemd` ni servicios en segundo plano; instala paquetes del sistema solo con `pkg install` y verifica espacio libre antes de descargas grandes.
+6. **Secretos:** no escribas API keys en el repositorio ni en logs; usa variables de entorno o `avt secrets`/`avt run`.
 
 ## Flujo de trabajo y estándares de código
 - Mantén TypeScript en modo `strict: true` y evita `any` sin justificación.

@@ -673,4 +673,205 @@ if AVT_DISABLE_GUM=1 avt_secrets_set TEST_TOKEN should-not-be-accepted >/dev/nul
 fi
 pass "secret values cannot be supplied as positional arguments"
 
+# --- v1.0.0: state v2, UI, Time Machine, perfiles, secretos y dry-run ---
+BASH_BIN="$(command -v bash)"
+nf_home="${TEMP_DIR}/nf-home"
+nf_cfg="${TEMP_DIR}/nf-config"
+nf_data="${TEMP_DIR}/nf-data"
+nf_state="${TEMP_DIR}/nf-state"
+nf_bin="${TEMP_DIR}/nf-bin"
+nf_pkg_log="${TEMP_DIR}/nf-pkg.log"
+nf_npm_log="${TEMP_DIR}/nf-npm.log"
+mkdir -p "$nf_home" "$nf_cfg" "$nf_data" "$nf_state" "$nf_bin"
+cat > "${nf_bin}/dpkg-query" <<EOF
+#!${BASH_BIN}
+name="\${*: -1}"
+for installed in \${AVT_TEST_INSTALLED_PKGS:-}; do
+  if [[ "\$installed" == "\$name" ]]; then printf 'installed\n'; exit 0; fi
+done
+printf 'deinstall\n'
+EOF
+cat > "${nf_bin}/pkg" <<EOF
+#!${BASH_BIN}
+printf '%s\n' "\$*" >> "\${AVT_TEST_PKG_LOG:?}"
+exit 0
+EOF
+cat > "${nf_bin}/npm" <<EOF
+#!${BASH_BIN}
+if [[ "\${1:-}" == "list" ]]; then
+  queried="\${*: -1}"
+  for installed in \${AVT_TEST_INSTALLED_NPM:-}; do
+    if [[ "\$installed" == "\$queried" ]]; then exit 0; fi
+  done
+  exit 1
+fi
+printf '%s\n' "\$*" >> "\${AVT_TEST_NPM_LOG:?}"
+exit 0
+EOF
+chmod +x "${nf_bin}/dpkg-query" "${nf_bin}/pkg" "${nf_bin}/npm"
+nf_installed=""
+nf_installed_npm=""
+nf_run() {
+  env HOME="$nf_home" XDG_CONFIG_HOME="$nf_cfg" XDG_DATA_HOME="$nf_data" \
+    XDG_STATE_HOME="$nf_state" PATH="${nf_bin}:${PATH}" SHELL=/bin/bash \
+    AVT_DISABLE_GUM=1 AVT_TEST_PKG_LOG="$nf_pkg_log" AVT_TEST_NPM_LOG="$nf_npm_log" \
+    AVT_TEST_INSTALLED_PKGS="${nf_installed}" AVT_TEST_INSTALLED_NPM="${nf_installed_npm}" \
+    bash "${ROOT_DIR}/bin/avt" "$@"
+}
+
+mkdir -p "${nf_cfg}/avant"
+printf '{"version":1,"packages":{"pkg":["eza"],"tur_pkg":[],"termux_bin":[],"npm_global":[]}}\n' > "${nf_cfg}/avant/installed.json"
+nf_installed="eza starship"
+nf_run list --json > "${TEMP_DIR}/nf-list.json"
+jq -e --arg v "$version" '.version == $v and (.items | map(select(.name == "eza" and .status_code == "managed")) | length == 1)' "${TEMP_DIR}/nf-list.json" >/dev/null || fail "v2 JSON inventory failed"
+jq -e '.version == 2 and (.packages.pkg.eza != null)' "${nf_cfg}/avant/installed.json" >/dev/null || fail "v1 registry did not migrate to v2"
+nf_run adopt --yes terminal starship >/dev/null || fail "adopt failed in isolated environment"
+jq -e '.packages.pkg.starship.group == "terminal" and .packages.pkg.starship.adopted == true' "${nf_cfg}/avant/installed.json" >/dev/null || fail "v2 metadata was not recorded"
+nf_run status --json | jq -e '.counts.managed == 2 and .mode == "guided"' >/dev/null || fail "status --json does not report counts"
+nf_run doctor --json | jq -e '.arch and .base_tools' >/dev/null || fail "doctor --json is invalid"
+pass "registry v2 migration, adoption metadata, and JSON status outputs"
+
+before_dry_hash="$(sha256sum "${nf_cfg}/avant/installed.json" | awk '{print $1}')"
+: > "$nf_pkg_log"
+nf_run install --yes --dry-run terminal >/dev/null || fail "install --dry-run failed"
+nf_run upgrade --system --yes --dry-run >/dev/null || fail "upgrade --dry-run failed"
+nf_run uninstall --yes --dry-run terminal eza >/dev/null || fail "uninstall --dry-run failed"
+nf_installed="eza starship lazygit"
+nf_run adopt --yes --dry-run terminal lazygit >/dev/null || fail "adopt --dry-run failed"
+nf_installed="eza starship"
+[[ ! -s "$nf_pkg_log" ]] || fail "dry-run invoked pkg"
+after_dry_hash="$(sha256sum "${nf_cfg}/avant/installed.json" | awk '{print $1}')"
+[[ "$before_dry_hash" == "$after_dry_hash" ]] || fail "dry-run modified the state registry"
+pass "dry-run simulations do not modify state or call package managers"
+
+printf 'secret-before\n' > "${nf_cfg}/avant/secrets.env"
+chmod 600 "${nf_cfg}/avant/secrets.env"
+printf 'zsh-before\n' > "${nf_home}/.zshrc"
+nf_run snapshot create base >/dev/null || fail "snapshot create failed"
+snap_id="$(nf_run snapshot list --json | jq -r '.[-1].id')"
+[[ -n "$snap_id" && "$snap_id" != "null" ]] || fail "snapshot list did not return an id"
+nf_run snapshot show "$snap_id" >/dev/null || fail "snapshot show failed"
+nf_installed="eza starship lazygit direnv"
+: > "$nf_pkg_log"
+nf_run install --yes terminal >/dev/null || fail "terminal install fixture failed"
+printf 'secret-after\n' > "${nf_cfg}/avant/secrets.env"
+chmod 600 "${nf_cfg}/avant/secrets.env"
+printf 'zsh-after\n' > "${nf_home}/.zshrc"
+rollback_preview="$(nf_run rollback --dry-run --packages "$snap_id")"
+grep -q 'direnv' <<< "$rollback_preview" || fail "rollback preview did not list added package"
+grep -q 'retirar    direnv' <<< "$rollback_preview" || fail "rollback --packages preview did not mark removal"
+nf_run rollback --yes --packages "$snap_id" >/dev/null || fail "rollback --packages failed"
+grep -q '^uninstall -y direnv$' "$nf_pkg_log" || fail "rollback did not remove added package"
+jq -e '.packages.pkg.starship != null and .packages.pkg.direnv == null' "${nf_cfg}/avant/installed.json" >/dev/null || fail "rollback did not restore registry"
+[[ "$(<"${nf_home}/.zshrc")" == "zsh-before" ]] || fail "rollback did not restore .zshrc"
+[[ "$(<"${nf_cfg}/avant/secrets.env")" == "secret-after" ]] || fail "rollback modified secrets.env"
+nf_run history --json | jq -e 'length >= 1' >/dev/null || fail "history --json is empty"
+[[ -f "${nf_state}/avant/logs/avt.log" ]] || fail "operation log was not created"
+nf_run logs >/dev/null || fail "logs command failed"
+nf_run snapshot delete --yes "$snap_id" >/dev/null || fail "snapshot delete failed"
+if nf_run snapshot list --json | jq -e --arg id "$snap_id" 'map(select(.id == $id)) | length > 0' >/dev/null; then
+  fail "deleted snapshot still appears in list"
+fi
+nf_installed_npm="pnpm"
+nf_run adopt --yes dev pnpm >/dev/null || fail "npm adoption fixture failed"
+: > "$nf_npm_log"
+nf_run upgrade --all --yes >/dev/null || fail "upgrade --all failed"
+grep -q '^install -g pnpm$' "$nf_npm_log" || fail "upgrade --all did not update managed npm package"
+nf_installed_npm=""
+pass "Time Machine snapshots, rollback preview/restore, history, logs, delete, and upgrade --all"
+
+nf_home_profile="${TEMP_DIR}/nf-profile-home"
+nf_cfg_profile="${TEMP_DIR}/nf-profile-config"
+nf_data_profile="${TEMP_DIR}/nf-profile-data"
+nf_state_profile="${TEMP_DIR}/nf-profile-state"
+mkdir -p "$nf_home_profile" "$nf_cfg_profile" "$nf_data_profile" "$nf_state_profile"
+nf_run_profile() {
+  env HOME="$nf_home_profile" XDG_CONFIG_HOME="$nf_cfg_profile" XDG_DATA_HOME="$nf_data_profile" \
+    XDG_STATE_HOME="$nf_state_profile" PATH="${nf_bin}:${PATH}" SHELL=/bin/bash \
+    AVT_DISABLE_GUM=1 AVT_TEST_PKG_LOG="$nf_pkg_log" AVT_TEST_NPM_LOG="$nf_npm_log" \
+    AVT_TEST_INSTALLED_PKGS="" AVT_TEST_INSTALLED_NPM="" \
+    bash "${ROOT_DIR}/bin/avt" "$@"
+}
+printf 'secret-value-should-not-leak\n' > "${nf_cfg_profile}/avant-profile-secret.marker"
+mkdir -p "${nf_cfg_profile}/avant"
+printf "export PROFILE_SECRET='secret-value-should-not-leak'\n" > "${nf_cfg_profile}/avant/secrets.env"
+chmod 600 "${nf_cfg_profile}/avant/secrets.env"
+cat > "${TEMP_DIR}/profile-fixture.json" <<'EOF'
+{"schema":"avant-profile","version":1,"settings":{"ui_mode":"expert","node_heap_mb":768},"shell":{"setup":false,"font":false},"groups":{"terminal":{"pkg":["direnv"],"tur_pkg":[],"termux_bin":[],"npm_global":[]}}}
+EOF
+: > "$nf_pkg_log"
+nf_run_profile apply --dry-run "${TEMP_DIR}/profile-fixture.json" >/dev/null || fail "apply --dry-run failed"
+[[ ! -s "$nf_pkg_log" ]] || fail "apply --dry-run invoked pkg"
+nf_run_profile apply --yes "${TEMP_DIR}/profile-fixture.json" >/dev/null || fail "apply --yes failed"
+grep -q '^install -y direnv$' "$nf_pkg_log" || fail "apply did not install profile package"
+jq -e '.packages.pkg.direnv != null' "${nf_cfg_profile}/avant/installed.json" >/dev/null || fail "apply did not register package"
+grep -q 'ui_mode.*expert\|"ui_mode": "expert"' "${nf_cfg_profile}/avant/config.json" || fail "apply did not set UI mode"
+grep -q -- '--max-old-space-size=768' "${nf_home_profile}/.bashrc" || fail "apply did not set Node heap"
+nf_run_profile export --stdout > "${TEMP_DIR}/profile-export.json"
+jq -e '.schema == "avant-profile" and (.groups.terminal.pkg | index("direnv") != null)' "${TEMP_DIR}/profile-export.json" >/dev/null || fail "export omitted managed tools"
+if grep -q 'secret-value-should-not-leak\|PROFILE_SECRET' "${TEMP_DIR}/profile-export.json"; then
+  fail "export leaked secrets"
+fi
+printf '{"schema":"wrong"}\n' > "${TEMP_DIR}/bad-profile.json"
+if nf_run_profile apply --dry-run "${TEMP_DIR}/bad-profile.json" >/dev/null 2>&1; then
+  fail "invalid profile was accepted"
+fi
+pass "profile export/apply, dry-run simulation, and secrets exclusion"
+
+printf 'scoped-secret-value\n' | nf_run_profile secrets set NF_SCOPED_TOKEN >/dev/null
+nf_run_profile secrets check >/dev/null || fail "secrets check failed on valid vault"
+nf_run_profile run bash -c 'test "$NF_SCOPED_TOKEN" = "scoped-secret-value"' || fail "avt run did not inject secret into child"
+nf_run_profile secrets remove NF_SCOPED_TOKEN >/dev/null || fail "secrets remove failed"
+if grep -q 'NF_SCOPED_TOKEN' "${nf_cfg_profile}/avant/secrets.env"; then
+  fail "secrets remove left the key behind"
+fi
+chmod 644 "${nf_cfg_profile}/avant/secrets.env"
+if nf_run_profile secrets check >/dev/null 2>&1; then
+  fail "secrets check accepted insecure permissions"
+fi
+chmod 600 "${nf_cfg_profile}/avant/secrets.env"
+nf_run_profile onboarding --skip >/dev/null || fail "onboarding --skip failed"
+grep -q '"onboarding_done": "true"' "${nf_cfg_profile}/avant/config.json" || fail "onboarding flag was not saved"
+nf_run_profile mode guided >/dev/null || fail "mode change failed"
+[[ "$(nf_run_profile mode)" == "guided" ]] || fail "mode is not persisted"
+bash_completions="$(nf_run_profile completions bash)"
+zsh_completions="$(nf_run_profile completions zsh)"
+grep -q 'Bash completion' <<< "$bash_completions" || fail "bash completion output missing"
+grep -q 'compdef' <<< "$zsh_completions" || fail "zsh completion output missing"
+plain_dashboard="$(nf_run_profile --plain)"
+grep -q 'Estado de Avant Termux' <<< "$plain_dashboard" || fail "plain dashboard lacks status"
+grep -q 'Time Machine' <<< "$plain_dashboard" || fail "plain help lacks Time Machine commands"
+pass "scoped secrets, secrets check/remove, modes, onboarding, completions, and plain dashboard"
+
+generic_bin_root="${TEMP_DIR}/generic-bin-root"
+mkdir -p "${generic_bin_root}"
+cp "${TEMP_DIR}/opencode-linux-arm64.tar.gz" "${TEMP_DIR}/generic-agent.tar.gz"
+generic_sha="$(sha256sum "${TEMP_DIR}/generic-agent.tar.gz" | awk '{print $1}')"
+jq -n --arg hash "$generic_sha" '{termux_bin:[{name:"demo-agent",version:"v1.0.0",repo:"example/demo",binary:"opencode",asset:"generic-agent.tar.gz",sha256:$hash}]}' > "${generic_bin_root}/manifest.json"
+(
+  export AVT_PREFIX="${TEMP_DIR}/generic-prefix"
+  export AVT_CONFIG_DIR="${TEMP_DIR}/generic-config"
+  export AVT_CONFIG_FILE="${AVT_CONFIG_DIR}/config.json"
+  export XDG_DATA_HOME="${TEMP_DIR}/generic-data"
+  export AVT_TEST_ARCHIVE="${TEMP_DIR}/generic-agent.tar.gz"
+  mkdir -p "${AVT_PREFIX}/bin" "$AVT_CONFIG_DIR"
+  avt_glibc_ensure() { return 0; }
+  avt_config_get() { printf 'native\n'; }
+  uname() { if [[ "${1:-}" == "-m" ]]; then printf 'aarch64\n'; else command uname "$@"; fi; }
+  grun() { printf 'demo-agent v1.0.0\n'; }
+  curl() {
+    local output_file=""
+    while (($#)); do
+      if [[ "$1" == "-o" && $# -ge 2 ]]; then output_file="$2"; shift 2; else shift; fi
+    done
+    [[ -n "$output_file" ]] || return 2
+    cp "$AVT_TEST_ARCHIVE" "$output_file"
+  }
+  avt_binary_install_termux "${generic_bin_root}/manifest.json" demo-agent
+  [[ -f "${XDG_DATA_HOME}/avant/binaries/demo-agent/v1.0.0/opencode" ]] || fail "generic binary was not staged"
+  grep -Fqx '# AVT_BINARY_WRAPPER: demo-agent' "${AVT_PREFIX}/bin/demo-agent" || fail "generic wrapper marker missing"
+  avt_is_managed_wrapper "${AVT_PREFIX}/bin/demo-agent" "demo-agent" || fail "generic wrapper was not recognized"
+) >/dev/null 2>&1 || fail "generic termux_bin installer fixture failed"
+pass "generic manifest-driven termux_bin installer and wrapper marker"
+
 printf 'All Avant Termux smoke checks passed.\n'

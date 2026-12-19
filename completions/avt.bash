@@ -1,0 +1,69 @@
+# Bash completion for Avant Termux (avt)
+
+_avt_complete() {
+  local cur prev
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+  local commands="init install list status mode onboarding adopt reconcile upgrade uninstall snapshot rollback history logs export apply run completions shell update secrets doctor self-check version help"
+
+  if (( COMP_CWORD == 1 )); then
+    COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
+    return 0
+  fi
+
+  case "${COMP_WORDS[1]}" in
+    install|list|ls|adopt|reconcile|uninstall|remove)
+      COMPREPLY=( $(compgen -W "dev ai python shell terminal --yes --dry-run --wide --json --apply" -- "$cur") )
+      ;;
+    upgrade)
+      COMPREPLY=( $(compgen -W "--system --all --yes --dry-run" -- "$cur") )
+      ;;
+    snapshot)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "list create show delete" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--json --yes --name" -- "$cur") )
+      fi
+      ;;
+    rollback)
+      COMPREPLY=( $(compgen -W "--dry-run --packages --yes" -- "$cur") )
+      ;;
+    history|logs)
+      COMPREPLY=( $(compgen -W "--json --limit --path" -- "$cur") )
+      ;;
+    export)
+      COMPREPLY=( $(compgen -W "--stdout --output" -- "$cur") )
+      ;;
+    apply)
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      ;;
+    mode)
+      COMPREPLY=( $(compgen -W "guided expert" -- "$cur") )
+      ;;
+    secrets)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "set list check remove" -- "$cur") )
+      fi
+      ;;
+    doctor|status)
+      COMPREPLY=( $(compgen -W "--json" -- "$cur") )
+      ;;
+    completions)
+      COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") )
+      ;;
+    shell)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "setup status restore font" -- "$cur") )
+      fi
+      ;;
+    help)
+      COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
+      ;;
+    *) : ;;
+  esac
+  : "$prev"
+}
+
+complete -F _avt_complete avt

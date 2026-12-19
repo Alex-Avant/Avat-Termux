@@ -8,6 +8,8 @@
 - No descargues intérpretes Python independientes ni instales paquetes globalmente con `pip`.
 - No asumas que wheels de Linux/glibc funcionan en Termux; prefiere dependencias pure Python o paquetes disponibles en `pkg`.
 - Mantén `.venv` dentro del proyecto y no lo muevas a `/sdcard` o `~/storage/shared`.
+- Nunca uses `sudo`, root, `systemd` ni servicios en segundo plano; verifica el espacio libre antes de descargas grandes.
+- No guardes API keys en el repositorio ni en logs; usa variables de entorno o `avt secrets`/`avt run`.
 
 ## Flujo y estándares
 - Declara dependencias en `pyproject.toml`; conserva `uv.lock` bajo control de versiones.

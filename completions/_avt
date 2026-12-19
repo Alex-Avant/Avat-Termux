@@ -1,0 +1,87 @@
+#compdef avt
+
+_avt() {
+  local -a commands
+  commands=(
+    'init:Crea un proyecto o inyecta AGENTS.md'
+    'install:Instala un grupo de herramientas'
+    'list:Muestra el inventario de herramientas'
+    'status:Resumen de salud del entorno'
+    'mode:Cambia el modo del panel (guided/expert)'
+    'onboarding:Asistente de primera ejecución'
+    'adopt:Adopta herramientas ya instaladas'
+    'reconcile:Revisa o limpia registros obsoletos'
+    'upgrade:Actualiza Termux o herramientas gestionadas'
+    'uninstall:Retira herramientas gestionadas'
+    'snapshot:Crea, lista o elimina snapshots'
+    'rollback:Restaura configuración y registro desde un snapshot'
+    'history:Muestra el historial de acciones'
+    'logs:Muestra logs recientes'
+    'export:Exporta un perfil reproducible'
+    'apply:Aplica un perfil reproducible'
+    'run:Ejecuta una herramienta con secretos efímeros'
+    'completions:Genera autocompletado para bash o zsh'
+    'shell:Configura Zsh, banner y fuente'
+    'update:Actualiza el framework administrado'
+    'secrets:Gestiona API keys'
+    'doctor:Diagnóstico de Termux, RAM y glibc'
+    'self-check:Verificación de solo lectura'
+    'version:Muestra la versión'
+    'help:Ayuda'
+  )
+
+  _arguments -C \
+    '1:comando:->command' \
+    '*::argumentos:->args'
+
+  case "$state" in
+    command)
+      _describe 'comando' commands
+      ;;
+    args)
+      case "${words[1]}" in
+        install|list|adopt|reconcile|uninstall)
+          _values 'opciones' --yes --dry-run --wide --json --apply dev ai python shell terminal
+          ;;
+        upgrade)
+          _values 'opciones' --system --all --yes --dry-run
+          ;;
+        snapshot)
+          _values 'acción' list create show delete
+          ;;
+        rollback)
+          _values 'opciones' --dry-run --packages --yes
+          ;;
+        history|logs)
+          _values 'opciones' --json --limit --path
+          ;;
+        export)
+          _values 'opciones' --stdout --output
+          ;;
+        apply)
+          _files
+          ;;
+        mode)
+          _values 'modo' guided expert
+          ;;
+        secrets)
+          _values 'acción' set list check remove
+          ;;
+        doctor|status)
+          _values 'opciones' --json
+          ;;
+        completions)
+          _values 'shell' bash zsh
+          ;;
+        shell)
+          _values 'acción' setup status restore font
+          ;;
+        *)
+          _files
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_avt "$@"

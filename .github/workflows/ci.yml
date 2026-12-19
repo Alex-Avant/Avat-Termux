@@ -26,10 +26,12 @@ jobs:
           sudo apt-get install --yes jq shellcheck zsh
 
       - name: Check Bash syntax
-        run: bash -n install.sh bin/avt core/*.sh tests/smoke.sh
+        run: bash -n install.sh bin/avt core/*.sh tests/smoke.sh completions/avt.bash
 
-      - name: Check Zsh banner syntax
-        run: zsh -n core/banner.zsh
+      - name: Check Zsh syntax
+        run: |
+          zsh -n core/banner.zsh
+          zsh -n completions/_avt
 
       - name: Run ShellCheck
         run: shellcheck -S warning -x install.sh bin/avt core/*.sh tests/smoke.sh

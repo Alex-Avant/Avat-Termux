@@ -5,6 +5,11 @@ Termux. Es un proyecto independiente inspirado en el flujo modular de
 [Core-Termux](https://github.com/DevCoreXOfficial/core-termux), que ya no recibe
 mantenimiento. Avant Termux tiene implementación propia y licencia MIT.
 
+Su sello distintivo es la **seguridad reversible**: cada cambio del entorno crea
+un snapshot ligero y puedes revisar o deshacer la configuración y el registro
+con `avt rollback`, sin tocar tus secretos ni archivos personales ajenos a
+Avant.
+
 ## Requisitos
 
 - Termux en Android (aarch64 es la arquitectura objetivo principal).
@@ -24,7 +29,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v0.6.0"
+export AVT_REF="v1.0.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -34,35 +39,57 @@ solo si confías en el repositorio y has revisado el instalador. Volver a ejecut
 el bootstrap no cambia automáticamente el checkout existente; usa `avt update`
 para actualizar una instalación administrada.
 
-## Comandos
+## Interfaz: guiada y experta
+
+- `avt` sin argumentos abre el **dashboard guiado**, pensado para usuarios
+  primerizos: preparar el entorno, crear proyectos, gestionar herramientas, ver
+  salud, Time Machine, perfiles y secretos. La primera vez muestra un
+  onboarding breve que puedes omitir o repetir con `avt onboarding`.
+- Cualquier subcomando (`avt install dev`, `avt list`, `avt status`, etc.)
+  funciona directo en **estilo experto**, ideal para scripts y usuarios
+  avanzados.
+- `avt mode expert` o `avt mode guided` cambia el modo del panel; también se
+  puede forzar con `AVT_UI=expert` o `avt --expert`.
+- Salida adaptable al ancho de pantalla, con símbolos y texto (no depende solo
+  del color). Respeta `NO_COLOR`; `--plain` / `AVT_PLAIN=1` produce salida plana
+  sin estilos y `--json` está disponible en `list`, `status`, `doctor`,
+  `snapshot list` e `history`.
+
+## Comandos principales
 
 ```text
-avt                         Abrir el menú interactivo
-avt doctor                  Revisar Termux, RAM y herramientas instaladas
-avt self-check              Verificar la instalación sin modificar nada
-avt install dev             Seleccionar e instalar herramientas de desarrollo
-avt install ai              Seleccionar e instalar agentes de código IA
-avt install python          Instalar Python + uv (opcional)
-avt install shell           Instalar Zsh y completados
-avt install terminal        Instalar utilidades CLI opcionales
-avt install --yes dev       Instalar explícitamente todo un grupo
-avt list [--wide] [grupo]   Inventario compacto o extendido
-avt adopt [--yes] [grupo] [NOMBRE...] Adoptar herramientas detectadas
-avt reconcile [--apply] [--yes] [grupo] Revisar o limpiar registros obsoletos
-avt upgrade --system [--yes] Actualizar todos los paquetes de Termux
-avt upgrade [--yes] NOMBRE... Actualizar herramientas NPM/OpenCode gestionadas
-avt uninstall [--yes] [grupo] [NOMBRE...] Desinstalar herramientas gestionadas
-avt update                  Actualizar Avant Termux (solo checkout administrado)
-avt shell setup             Configurar Oh My Zsh, Powerlevel10k y banner
-avt shell status            Revisar el estado de Zsh y Powerlevel10k
-avt shell restore           Restaurar la copia previa de .zshrc
-avt secrets set [NOMBRE]    Guardar una clave sin pasar su valor como argumento
-avt secrets list            Listar nombres de claves (valores enmascarados)
-avt init [NOMBRE] [PLANTILLA] Crear un proyecto
-avt init demo py-cli        Crear una app Python con uv
-avt init --agents-only      Añadir AGENTS.md al proyecto actual
-avt init --agents-only --force Reemplazarlo con copia de seguridad
-avt version                 Mostrar la versión
+avt                             Abrir el dashboard guiado
+avt onboarding [--skip]         Asistente de primera ejecución
+avt mode [guided|expert]        Consultar o cambiar el modo del panel
+avt init [nombre] [plantilla]   Crear proyecto (node-ts | node-api | next-web | py-cli)
+avt init --agents-only [--force] Añadir AGENTS.md al proyecto actual
+avt install [--yes] [--dry-run] GRUPO  Instalar dev, ai, python, shell o terminal
+avt list [--wide] [--json] [grupo]     Inventario compacto, extendido o JSON
+avt status [--json]             Resumen de salud del entorno
+avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...] Adoptar herramientas detectadas
+avt reconcile [--apply] [--yes] [--dry-run] [grupo] Revisar o limpiar registros obsoletos
+avt upgrade --system [--yes] [--dry-run] Actualizar todos los paquetes de Termux
+avt upgrade --all [--yes] [--dry-run]    Actualizar herramientas NPM/OpenCode gestionadas
+avt upgrade [--yes] [--dry-run] NOMBRE... Actualizar herramientas gestionadas
+avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...] Desinstalar herramientas gestionadas
+avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]
+avt rollback [--dry-run] [--packages] [--yes] [ID] Restaurar snapshot
+avt history [--json] [N]        Historial de acciones
+avt logs [N]                    Logs recientes (`--path` muestra la ruta)
+avt export [--stdout] [--output ARCHIVO] Exportar perfil reproducible sin secretos
+avt apply [--dry-run] [--yes] [ARCHIVO]  Aplicar perfil con simulación previa
+avt run <herramienta> [args]    Ejecutar con secretos solo en el proceso hijo
+avt shell setup|status|restore   Configurar o revisar Zsh sin perder la copia previa
+avt shell font install           Instalar Meslo Nerd Font incluida
+avt shell font set <archivo.ttf> Instalar una fuente propia con respaldo
+avt shell font restore           Restaurar la fuente anterior
+avt update                      Actualizar la instalación administrada a un tag estable
+avt secrets set [NOMBRE]        Guardar una API key (chmod 600)
+avt secrets list|check|remove NOMBRE  Listar, verificar o eliminar claves
+avt doctor [--json]             Auditar Termux, RAM, glibc y herramientas
+avt self-check                  Verificar la instalación sin modificar nada
+avt completions bash|zsh        Generar script de autocompletado
+avt version                     Mostrar la versión
 ```
 
 Sin `gum`, la instalación pregunta por cada paquete desde una terminal. En una
@@ -106,7 +133,9 @@ El grupo `ai` incluye OpenCode, Gemini CLI y Claude Code. Los tres se muestran
 juntos en un único selector, aunque se instalan por rutas distintas: OpenCode usa
 el binario Linux ARM64 oficial fijado en el manifiesto y verificado por SHA-256,
 ejecutado mediante glibc-runner. Es una ruta de compatibilidad de Avant: upstream
-no declara Android como plataforma soportada. Ollama está excluido por ahora.
+no declara Android como plataforma soportada. Otros binarios `termux_bin` futuros
+usan el mismo instalador genérico guiado por manifiesto. Ollama está excluido
+por ahora.
 
 ## Gestión del entorno
 
@@ -114,29 +143,78 @@ no declara Android como plataforma soportada. Ollama está excluido por ahora.
 pantalla, sin desplazamiento horizontal. Los estados `Avant`, `Avant*`,
 `Externo` y `Falta` indican, respectivamente, herramienta gestionada, registro sin
 detectar, instalación externa y herramienta ausente. `avt list --wide` añade
-descripciones y estados detallados manteniendo el texto dentro del ancho.
+descripciones y estados detallados manteniendo el texto dentro del ancho;
+`avt list --json` ofrece la misma información para scripts.
 
-El registro se guarda en `~/.config/avant/installed.json` y solo se actualiza
-después de una instalación correcta. `avt adopt` permite incorporar herramientas
-ya instaladas sin volver a descargarlas, y verifica su presencia antes de
-registrarlas. `avt reconcile` muestra en modo simulación los registros obsoletos;
-con `--apply` solo elimina esas entradas del registro, nunca desinstala paquetes.
+El registro se guarda en `~/.config/avant/installed.json` (esquema v2 con fecha,
+grupo, versión y origen) y solo se actualiza tras cada instalación correcta.
+Los registros v1 se migran automáticamente. `avt adopt` permite incorporar
+herramientas ya instaladas sin volver a descargarlas y verifica su presencia
+antes de registrarlas. `avt reconcile` muestra en modo simulación los registros
+obsoletos; con `--apply` solo elimina esas entradas del registro, nunca
+desinstala paquetes.
 
 Termux usa lanzamiento continuo y no admite actualizaciones parciales. Para
 actualizar paquetes del sistema, ejecuta `avt upgrade --system`; el comando pide
 confirmación salvo que se use `--yes`. Para actualizar herramientas globales NPM
-u OpenCode, usa `avt upgrade NOMBRE...`.
+u OpenCode, usa `avt upgrade --all` o `avt upgrade NOMBRE...`.
 
 `avt uninstall` solo puede retirar herramientas registradas por Avant. Nunca
 elimina herramientas base (`git`, `jq`, `curl`, `gum`, `fzf`), dependencias en
 forma automática ni configuraciones personales. OpenCode solo se retira si el
 wrapper pertenece a Avant.
 
+Todas las operaciones que modifican el entorno aceptan `--dry-run` para simular
+sin tocar nada.
+
+## Time Machine (entorno reversible)
+
+Cada operación que modifica el entorno (`install`, `upgrade`, `uninstall`,
+`adopt --apply`, `reconcile --apply`, `shell`, `apply` y `update`) crea antes un
+snapshot automático ligero en `~/.local/share/avant/snapshots`. Los snapshots
+guardan el registro, la configuración de Avant, los bloques gestionados de
+`.zshrc`/`.bashrc` y los punteros de respaldo de shell/fuente. **Nunca** incluyen
+`secrets.env` ni binarios grandes.
+
+- `avt snapshot create [NOMBRE]` crea un snapshot manual.
+- `avt snapshot list [--json]` lista los snapshots disponibles.
+- `avt snapshot show [ID]` muestra detalles y cambios frente al estado actual.
+- `avt snapshot delete [--yes] ID` elimina un snapshot.
+- `avt rollback [--dry-run] [--packages] [--yes] [ID]` restaura configuración y
+  registro desde un snapshot (por defecto el más reciente). Antes de confirmar
+  muestra un diff. Con `--packages` además retira herramientas gestionadas que se
+  añadieron después del snapshot (best-effort); no baja versiones de paquetes de
+  Termux porque el repositorio es rolling release y no reinstala herramientas
+  ausentes. Antes de restaurar crea un snapshot de seguridad para que el propio
+  rollback sea reversible.
+- `avt history [--json] [N]` muestra las acciones recientes; `avt logs [N]`
+  muestra el log resumido en `~/.local/state/avant/logs/avt.log`.
+
+Retención por defecto: últimos 10 snapshots automáticos y 20 manuales.
+
+## Perfiles reproducibles
+
+`avt export` guarda en `avant.profile.json` (o `--stdout`) un perfil declarativo
+sin secretos con las herramientas gestionadas por grupo, ajustes de UI, heap de
+Node, estado de shell/fuente y versión de Avant.
+
+`avt apply --dry-run perfil.json` muestra qué herramientas adoptaría, instalaría
+o ya gestiona, y qué ajustes aplicaría. `avt apply --yes perfil.json` aplica el
+perfil usando los mismos instaladores verificados y crea snapshots antes de
+cambiar nada. Las herramientas gestionadas que no estén en el perfil se
+conservan. `avt apply` es ideal para migrar de teléfono o compartir una
+configuración reproducible.
+
 ## Seguridad
 
 - Las claves se guardan en `~/.config/avant/secrets.env` con permisos `0600`.
 - Introduce los valores mediante el prompt oculto o stdin; no los pases como
   argumentos del comando.
+- `avt secrets check` verifica permisos y formato sin mostrar valores.
+- `avt run <herramienta>` carga las claves solo en el proceso hijo, sin
+  exportarlas de forma permanente en la sesión actual.
+- Los logs, el historial, los snapshots y los perfiles exportados nunca incluyen
+  valores de secretos.
 - Revisa los manifiestos antes de usar `avt install --yes`.
 
 ## Comprobaciones de desarrollo
@@ -166,6 +244,8 @@ esté disponible (`pkg install shellcheck`).
   `avt update`.
 - El prompt no muestra los iconos: instala la fuente incluida con
   `avt shell font install`, reinicia Termux y ejecuta `p10k configure`.
+- Un cambio rompió algo: ejecuta `avt rollback --dry-run`, revisa el diff y
+  confirma con `avt rollback --yes`.
 
 Para revisar cualquiera de estos estados sin modificar nada:
 
@@ -181,8 +261,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v0.6.0 -m "Avant Termux v0.6.0"
-git push origin v0.6.0
+git tag -a v1.0.0 -m "Avant Termux v1.0.0"
+git push origin v1.0.0
 ```
 
 Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
