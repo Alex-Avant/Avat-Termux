@@ -69,6 +69,32 @@ avt_shell_rc() {
   esac
 }
 
+avt_shell_banner_snapshot_state() {
+  local rc_file state="missing" dest="${AVT_CONFIG_DIR}/banner.zsh" template="${AVT_ROOT:-}/core/banner.zsh"
+
+  for rc_file in "${HOME}/.zshrc" "${HOME}/.bashrc"; do
+    [[ -f "$rc_file" ]] || continue
+    if grep -Fq '# >>> avt:shell-banner >>>' "$rc_file" && grep -Fq '# <<< avt:shell-banner <<<' "$rc_file"; then
+      if [[ -f "$dest" ]] && { [[ ! -f "$template" ]] || cmp -s "$dest" "$template"; }; then
+        printf 'active\n'
+        return 0
+      fi
+      state="outdated"
+    fi
+  done
+  printf '%s\n' "$state"
+}
+
+avt_shell_legacy_banner_rcs() {
+  local rc_file
+  for rc_file in "${HOME}/.zshrc" "${HOME}/.bashrc"; do
+    [[ -f "$rc_file" ]] || continue
+    if awk '/^[[:space:]]*#/ { next } /core-termux/ && /banner/ { found = 1 } END { exit(found ? 0 : 1) }' "$rc_file"; then
+      printf '%s\n' "$rc_file"
+    fi
+  done
+}
+
 # --- Inyección idempotente por bloques delimitados ---
 avt_env_inject() {
   local block_id="$1"
@@ -152,6 +178,18 @@ avt_doctor() {
       avt_info "$tool no instalado (opcional: avt install python)"
     fi
   done
+
+  local banner_state legacy_rc
+  banner_state="$(avt_shell_banner_snapshot_state)"
+  case "$banner_state" in
+    active)   avt_ok "Banner de shell activo y actualizado" ;;
+    outdated) avt_warn "Banner de shell desactualizado; ejecuta: avt shell setup o avt shell banner install" ;;
+    missing)  avt_info "Banner de shell no instalado; ejecuta: avt shell setup o avt shell banner install" ;;
+  esac
+  while IFS= read -r legacy_rc; do
+    [[ -n "$legacy_rc" ]] || continue
+    avt_warn "Banner legado de Core-Termux detectado en ${legacy_rc}"
+  done < <(avt_shell_legacy_banner_rcs)
 }
 
 # --- Verificación local de solo lectura ---
@@ -244,6 +282,18 @@ avt_self_check() {
   else
     avt_info "No hay fuente personalizada en ~/.termux/font.ttf"
   fi
+
+  local shell_banner_state legacy_rc
+  shell_banner_state="$(avt_shell_banner_snapshot_state)"
+  case "$shell_banner_state" in
+    active)   avt_ok "Banner de shell activo y sincronizado con el framework" ;;
+    outdated) avt_warn "Banner de shell desactualizado; ejecuta: avt shell setup o avt shell banner install" ;;
+    missing)  avt_warn "Banner de shell no instalado; ejecuta: avt shell setup o avt shell banner install" ;;
+  esac
+  while IFS= read -r legacy_rc; do
+    [[ -n "$legacy_rc" ]] || continue
+    avt_warn "Banner legado de Core-Termux detectado en ${legacy_rc}; usa: avt shell legacy disable ${legacy_rc}"
+  done < <(avt_shell_legacy_banner_rcs)
 
   if [[ -f "$AVT_SECRETS_FILE" ]]; then
     secrets_mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"

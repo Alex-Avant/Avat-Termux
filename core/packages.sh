@@ -3,6 +3,42 @@ set -Eeuo pipefail
 
 AVT_STATE_FILE="${AVT_CONFIG_DIR}/installed.json"
 AVT_STATE_TYPES=(pkg tur_pkg termux_bin npm_global)
+declare -A AVT_NPM_BATCH=()
+AVT_NPM_BATCH_MODE="none"
+
+avt_npm_batch_reset() {
+  AVT_NPM_BATCH_MODE="none"
+  AVT_NPM_BATCH=()
+}
+
+avt_npm_batch_load() {
+  local out pkg
+
+  avt_npm_batch_reset
+  command -v npm >/dev/null 2>&1 || return 0
+  if out="$(npm list -g --depth=0 --json 2>/dev/null)" \
+    && [[ -n "$out" ]] \
+    && jq -e '.dependencies | type == "object"' <<< "$out" >/dev/null 2>&1; then
+    AVT_NPM_BATCH_MODE="batch"
+    while IFS= read -r pkg; do
+      [[ -n "$pkg" ]] && AVT_NPM_BATCH["$pkg"]=1
+    done < <(jq -r '.dependencies // {} | keys[]' <<< "$out")
+  else
+    AVT_NPM_BATCH_MODE="fallback"
+  fi
+}
+
+avt_npm_installed() {
+  local name="$1"
+  case "$AVT_NPM_BATCH_MODE" in
+    batch)
+      [[ -n "${AVT_NPM_BATCH[$name]:-}" ]]
+      ;;
+    *)
+      command -v npm >/dev/null 2>&1 && npm list -g --depth=0 "$name" >/dev/null 2>&1
+      ;;
+  esac
+}
 
 avt_state_now() {
   date -u +%Y-%m-%dT%H:%M:%SZ
@@ -264,8 +300,7 @@ avt_package_is_installed() {
       [[ "$status" == "installed" ]]
       ;;
     npm_global)
-      command -v npm >/dev/null 2>&1 || return 1
-      npm list -g --depth=0 "$name" >/dev/null 2>&1
+      avt_npm_installed "$name"
       ;;
     termux_bin)
       local wrapper="${AVT_PREFIX}/bin/${name}"
@@ -552,7 +587,7 @@ avt_select_records() {
 avt_list() {
   local group="${1:-}"
   local wide="${2:-false}"
-  local manifest manifest_group description type name listed_name source status
+  local manifest manifest_group description type name listed_name source status managed installed
   local width name_width description_width
 
   avt_state_validate || return 1
@@ -560,6 +595,7 @@ avt_list() {
     avt_err "No existe el grupo: ${group}"
     return 1
   fi
+  avt_npm_batch_load
 
   width="$(avt_display_width)"
   name_width=24
@@ -593,17 +629,42 @@ avt_list() {
         [[ -n "$listed_name" ]] || continue
         name="$(avt_truncate "$listed_name" "$name_width")"
         source="$(avt_truncate "$(avt_source_label "$type")" 8)"
+        managed=false
+        if avt_state_has "$type" "$listed_name"; then managed=true; fi
+        installed=false
+        if [[ "$type" == "npm_global" ]]; then
+          if avt_npm_installed "$listed_name"; then installed=true; fi
+        elif avt_package_is_installed "$type" "$listed_name"; then
+          installed=true
+        fi
         if [[ "$wide" == "true" ]]; then
-          status="$(avt_status_description "$type" "$listed_name")"
+          if [[ "$managed" == "true" && "$installed" == "true" ]]; then
+            status="gestionado por Avant (instalado)"
+          elif [[ "$managed" == "true" ]]; then
+            status="registrado por Avant, no detectado"
+          elif [[ "$installed" == "true" ]]; then
+            status="detectado, no gestionado por Avant"
+          else
+            status="no instalado"
+          fi
           printf '  %-*s %-*s %s\n' "$name_width" "$name" 8 "$source" "$(avt_truncate "$description" "$description_width")"
           printf '    %s\n' "$status"
         else
-          status="$(avt_status_code "$type" "$listed_name")"
+          if [[ "$managed" == "true" && "$installed" == "true" ]]; then
+            status="Avant"
+          elif [[ "$managed" == "true" ]]; then
+            status="Avant*"
+          elif [[ "$installed" == "true" ]]; then
+            status="Externo"
+          else
+            status="Falta"
+          fi
           printf '  %-*s %-*s %s\n' "$name_width" "$name" 8 "$source" "$status"
         fi
       done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
     done
   done
+  avt_npm_batch_reset
 }
 
 avt_inventory_json() {
@@ -616,6 +677,7 @@ avt_inventory_json() {
     avt_err "No existe el grupo: ${group}"
     return 1
   fi
+  avt_npm_batch_load
 
   for manifest in "${AVT_ROOT}"/registry/*.json; do
     [[ -f "$manifest" ]] || continue
@@ -625,10 +687,23 @@ avt_inventory_json() {
     for type in "${AVT_STATE_TYPES[@]}"; do
       while IFS=$'\t' read -r listed_name item_desc; do
         [[ -n "$listed_name" ]] || continue
-        status="$(avt_status_code "$type" "$listed_name")"
-        status_code="$(avt_status_code_machine "$status")"
-        if avt_state_has "$type" "$listed_name"; then managed=true; else managed=false; fi
-        if avt_package_is_installed "$type" "$listed_name"; then installed=true; else installed=false; fi
+        managed=false
+        if avt_state_has "$type" "$listed_name"; then managed=true; fi
+        installed=false
+        if [[ "$type" == "npm_global" ]]; then
+          if avt_npm_installed "$listed_name"; then installed=true; fi
+        elif avt_package_is_installed "$type" "$listed_name"; then
+          installed=true
+        fi
+        if [[ "$managed" == "true" && "$installed" == "true" ]]; then
+          status="Avant"; status_code="managed"
+        elif [[ "$managed" == "true" ]]; then
+          status="Avant*"; status_code="stale"
+        elif [[ "$installed" == "true" ]]; then
+          status="Externo"; status_code="external"
+        else
+          status="Falta"; status_code="missing"
+        fi
         items+=("$(jq -cn \
           --arg group "$manifest_group" \
           --arg group_description "$description" \
@@ -644,6 +719,7 @@ avt_inventory_json() {
       done < <(jq -r --arg t "$type" '((.[$t] // [])[]? | [.name, (.desc // "")] | @tsv)' "$manifest")
     done
   done
+  avt_npm_batch_reset
 
   if (( ${#items[@]} == 0 )); then
     jq -n --arg version "$AVT_VERSION" '{version:$version, items:[]}'

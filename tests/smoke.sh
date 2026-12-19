@@ -421,14 +421,25 @@ EOF
   cp "$shell_rc" "${TEMP_DIR}/zshrc-original"
   avt_shell_setup >/dev/null 2>&1 || fail "shell setup failed in isolated HOME"
   zsh -n "$shell_rc" || fail "generated .zshrc has invalid Zsh syntax"
+  bash -n "${HOME}/.bashrc" || fail "generated .bashrc has invalid Bash syntax"
   zsh -n "$banner_file" || fail "Avant banner has invalid Zsh syntax"
+  bash -n "$banner_file" || fail "Avant banner has invalid Bash syntax"
+  cmp -s "$banner_file" "${ROOT_DIR}/core/banner.zsh" || fail "banner copy does not match framework template"
   grep -q 'ZSH_THEME="powerlevel10k/powerlevel10k"' "$shell_rc" || fail "shell setup did not select Powerlevel10k"
   grep -q 'AVANT TERMUX' "$banner_file" || fail "custom banner was not generated"
+  grep -q '# >>> avt:shell-banner >>>' "${HOME}/.bashrc" || fail "shell setup did not add the banner to active Bash rc"
   [[ "$(awk '/avt:shell-banner >>>/ {print NR; exit}' "$shell_rc")" -lt "$(awk '/Enable Powerlevel10k instant prompt/ {print NR; exit}' "$shell_rc")" ]] || fail "banner should run before the P10k instant-prompt block"
   cp "$shell_rc" "${TEMP_DIR}/zshrc-after-shell-setup"
   avt_shell_setup >/dev/null 2>&1 || fail "repeated shell setup was not idempotent"
   [[ "$(awk '/avt:shell-banner >>>/ {count++} END {print count+0}' "$shell_rc")" == "1" ]] || fail "shell setup duplicated the banner block"
   cmp -s "$shell_rc" "${TEMP_DIR}/zshrc-after-shell-setup" || fail "repeated shell setup changed .zshrc"
+  printf '# old banner placeholder\n' > "$banner_file"
+  avt_shell_setup >/dev/null 2>&1 || fail "shell setup did not refresh a stale banner"
+  cmp -s "$banner_file" "${ROOT_DIR}/core/banner.zsh" || fail "shell setup did not restore the current banner"
+  printf '# stale again\n' > "$banner_file"
+  avt_shell_sync_banner_after_update || fail "post-update banner sync did not detect a stale banner"
+  cmp -s "$banner_file" "${ROOT_DIR}/core/banner.zsh" || fail "post-update banner sync did not refresh the banner"
+  if avt_shell_sync_banner_after_update; then fail "post-update banner sync reported an update when already current"; fi
   avt_shell_restore >/dev/null || fail "shell restore failed"
   if ! cmp -s "$shell_rc" "${TEMP_DIR}/zshrc-original"; then
     diff -u "${TEMP_DIR}/zshrc-original" "$shell_rc" >&2 || true
@@ -842,6 +853,58 @@ plain_dashboard="$(nf_run_profile --plain)"
 grep -q 'Estado de Avant Termux' <<< "$plain_dashboard" || fail "plain dashboard lacks status"
 grep -q 'Time Machine' <<< "$plain_dashboard" || fail "plain help lacks Time Machine commands"
 pass "scoped secrets, secrets check/remove, modes, onboarding, completions, and plain dashboard"
+
+# Banner: legacy detection, Bash install, refresh, stale status, and legacy disable
+printf 'source "$HOME/.local/share/core-termux/core/utils/banner.sh"\n' > "${nf_home_profile}/.zshrc"
+nf_run_profile doctor --json > "${TEMP_DIR}/banner-doctor-before.json"
+jq -e '.shell_banner == "missing" and (.legacy_banner_rcs | length >= 1)' "${TEMP_DIR}/banner-doctor-before.json" >/dev/null || fail "doctor did not report missing/legacy banner"
+banner_status_before="$(nf_run_profile shell banner status)"
+grep -q 'no instalado' <<< "$banner_status_before" || fail "shell banner status did not report missing banner"
+grep -q 'Core-Termux' <<< "$banner_status_before" || fail "shell banner status did not report legacy banner"
+: > "$nf_pkg_log"
+nf_run_profile shell banner install bash >/dev/null || fail "shell banner install bash failed"
+[[ ! -s "$nf_pkg_log" ]] || fail "shell banner install invoked pkg"
+grep -q '# >>> avt:shell-banner >>>' "${nf_home_profile}/.bashrc" || fail "banner block was not injected into .bashrc"
+grep -q 'AVANT TERMUX' "${nf_cfg_profile}/avant/banner.zsh" || fail "banner file missing after install"
+cmp -s "${nf_cfg_profile}/avant/banner.zsh" "${ROOT_DIR}/core/banner.zsh" || fail "installed banner differs from template"
+nf_run_profile doctor --json | jq -e '.shell_banner == "active"' >/dev/null || fail "doctor did not detect active banner"
+selfcheck_banner="$(nf_run_profile self-check)"
+grep -q 'Banner de shell activo y sincronizado' <<< "$selfcheck_banner" || fail "self-check did not report active banner"
+printf '# stale banner\n' > "${nf_cfg_profile}/avant/banner.zsh"
+banner_status_stale="$(nf_run_profile shell banner status)"
+grep -q 'desactualizado' <<< "$banner_status_stale" || fail "shell banner status did not report stale banner"
+nf_run_profile shell banner install bash >/dev/null || fail "banner refresh failed"
+cmp -s "${nf_cfg_profile}/avant/banner.zsh" "${ROOT_DIR}/core/banner.zsh" || fail "banner refresh did not restore current template"
+nf_run_profile shell legacy disable "${nf_home_profile}/.zshrc" >/dev/null || fail "legacy banner disable failed"
+grep -q '^# \[avt legacy-disabled\]' "${nf_home_profile}/.zshrc" || fail "legacy banner was not commented"
+nf_run_profile doctor --json | jq -e '.legacy_banner_rcs | length == 0' >/dev/null || fail "legacy banner still reported after disable"
+pass "banner diagnostics, Bash install/refresh, stale detection, legacy disable, doctor and self-check"
+
+rich_output="$(
+  export PATH="${nf_bin}:${PATH}"
+  avt_ui_rich() { return 0; }
+  avt_has_tty() { return 0; }
+  gum() {
+    case "${1:-}" in
+      choose) printf 'salir\n' ;;
+      confirm) return 0 ;;
+      style)
+        shift
+        local last_arg=""
+        for last_arg in "$@"; do :; done
+        printf '%s\n' "$last_arg" ;;
+      *) return 0 ;;
+    esac
+  }
+  avt_config_set "onboarding_done" "true"
+  cmd_tui
+)"
+grep -q 'AVANT TERMUX' <<< "$rich_output" || fail "rich dashboard did not render banner"
+grep -q 'Modo: guided' <<< "$rich_output" || fail "rich dashboard did not render mode summary"
+narrow_help="$(COLUMNS=45 AVT_PLAIN=1 cmd_help)"
+narrow_help_max="$(awk '{ if (length($0) > max) max = length($0) } END { print max + 0 }' <<< "$narrow_help")"
+(( narrow_help_max <= 45 )) || fail "help exceeded narrow screen width: ${narrow_help_max}"
+pass "rich dashboard renders with simulated TTY and help fits narrow screens"
 
 generic_bin_root="${TEMP_DIR}/generic-bin-root"
 mkdir -p "${generic_bin_root}"

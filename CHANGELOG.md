@@ -5,6 +5,37 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [1.1.0] - 2026-12-19
+
+### Fixed
+- `avt shell setup` now refreshes `~/.config/avant/banner.zsh` whenever the
+  framework banner changes, instead of keeping the old copy from previous
+  versions.
+- `avt update` synchronizes the managed shell banner after updating the
+  framework and tells the user to open a new terminal.
+- The shell banner now works in both Bash and Zsh, and `avt shell setup` injects
+  it into the active shell rc file (including `~/.bashrc` on Termux's default
+  Bash shell), so the banner is visible on terminal startup, not only inside
+  the `avt` dashboard.
+
+### Added
+- `avt shell banner install [auto|bash|zsh]` and `avt shell banner status` to
+  install, refresh or diagnose the shell banner without changing the default
+  shell.
+- Legacy Core-Termux banner detection with `avt shell legacy disable <rc>`
+  (commented with backup and confirmation), plus warnings in `shell status`,
+  `doctor`, `doctor --json`, `self-check` and `shell setup`.
+- `shell_banner` and `legacy_banner_rcs` fields in `avt doctor --json`.
+- Automatic GitHub Release publishing job in CI when a `vMAJOR.MINOR.PATCH` tag
+  passes the checks and matches `VERSION`.
+
+### Changed
+- `avt list`, `avt list --json` and `avt status` batch npm global detection into
+  a single `npm list -g --depth=0 --json` call (with per-package fallback),
+  reducing repeated npm startup overhead on Termux.
+- `avt help` wraps commands and descriptions to the terminal width, and the
+  guided dashboard now has simulated-TTY smoke coverage.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

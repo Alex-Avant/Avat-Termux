@@ -49,6 +49,299 @@ avt_shell_marker_counts() {
   awk -v marker="$marker" '$0 == marker { count++ } END { print count + 0 }' "$file"
 }
 
+avt_shell_banner_rc_has_block() {
+  local rc_file="$1"
+  [[ -f "$rc_file" ]] && grep -Fq "$AVT_SHELL_BANNER_START" "$rc_file" && grep -Fq "$AVT_SHELL_BANNER_END" "$rc_file"
+}
+
+avt_shell_banner_in_use() {
+  avt_shell_banner_rc_has_block "${HOME}/.zshrc" || avt_shell_banner_rc_has_block "${HOME}/.bashrc"
+}
+
+avt_shell_banner_rc_state() {
+  local rc_file="$1"
+  local dest="${AVT_CONFIG_DIR}/banner.zsh"
+  local template="${AVT_ROOT}/core/banner.zsh"
+
+  if ! avt_shell_banner_rc_has_block "$rc_file"; then
+    printf 'missing\n'
+    return 0
+  fi
+  if [[ -f "$dest" ]] && { [[ ! -f "$template" ]] || cmp -s "$template" "$dest"; }; then
+    printf 'active\n'
+  else
+    printf 'outdated\n'
+  fi
+}
+
+avt_shell_install_banner_file() {
+  local template="${AVT_ROOT}/core/banner.zsh"
+  local dest="${AVT_CONFIG_DIR}/banner.zsh"
+  local tmp
+
+  if [[ ! -f "$template" ]]; then
+    avt_err "No se encontró la plantilla del banner: ${template}"
+    return 1
+  fi
+  mkdir -p "$AVT_CONFIG_DIR"
+  if [[ -e "$dest" && ! -f "$dest" ]]; then
+    avt_err "${dest} existe pero no es un archivo regular."
+    return 1
+  fi
+  if [[ -f "$dest" ]] && cmp -s "$template" "$dest"; then
+    return 0
+  fi
+  if command -v zsh >/dev/null 2>&1 && ! zsh -n "$template"; then
+    avt_err "La plantilla del banner no pasó la validación de sintaxis de Zsh."
+    return 1
+  fi
+  if command -v bash >/dev/null 2>&1 && ! bash -n "$template"; then
+    avt_err "La plantilla del banner no pasó la validación de sintaxis de Bash."
+    return 1
+  fi
+
+  tmp="$(umask 077 && mktemp "${dest}.XXXXXX")"
+  if ! cp "$template" "$tmp" || ! chmod 600 "$tmp" || ! mv "$tmp" "$dest"; then
+    rm -f "$tmp"
+    avt_err "No se pudo actualizar ${dest}."
+    return 1
+  fi
+}
+
+avt_shell_strip_banner_only() {
+  local input_file="$1"
+  local output_file="$2"
+
+  if [[ ! -f "$input_file" ]]; then
+    : > "$output_file"
+    return 0
+  fi
+  awk -v bs="$AVT_SHELL_BANNER_START" -v be="$AVT_SHELL_BANNER_END" '
+    $0 == bs { if (skip) { failed = 1; exit 1 } skip = 1; next }
+    $0 == be { if (!skip) { failed = 1; exit 1 } skip = 0; next }
+    !skip { print }
+    END { if (skip || failed) exit 1 }
+  ' "$input_file" > "$output_file"
+}
+
+avt_shell_apply_banner_rc() {
+  local rc_file="$1"
+  local banner_file="$2"
+  local stripped output starts ends banner_path_q backup_dir backup_file
+
+  if [[ -L "$rc_file" || ( -e "$rc_file" && ! -f "$rc_file" ) ]]; then
+    avt_err "${rc_file} no es un archivo regular; no se modificó."
+    return 1
+  fi
+  if [[ -f "$rc_file" ]]; then
+    starts="$(avt_shell_marker_counts "$rc_file" "$AVT_SHELL_BANNER_START")"
+    ends="$(avt_shell_marker_counts "$rc_file" "$AVT_SHELL_BANNER_END")"
+    if [[ "$starts" != "$ends" || "$starts" -gt 1 ]]; then
+      avt_err "Se detectó un bloque de banner Avant incompleto o duplicado en ${rc_file}; no se modificó."
+      return 1
+    fi
+  fi
+
+  stripped="$(mktemp)"
+  output="$(mktemp "${rc_file}.avt.XXXXXX")"
+  if ! avt_shell_strip_banner_only "$rc_file" "$stripped"; then
+    rm -f "$stripped" "$output"
+    avt_err "No se pudo interpretar el bloque de banner en ${rc_file}."
+    return 1
+  fi
+
+  printf -v banner_path_q '%q' "$banner_file"
+  {
+    printf '%s\n' "$AVT_SHELL_BANNER_START"
+    printf 'if [[ -t 1 && "$-" == *i* && -r %s ]]; then\n' "$banner_path_q"
+    printf '  source %s\n' "$banner_path_q"
+    printf 'fi\n'
+    printf '\n%s\n' "$AVT_SHELL_BANNER_END"
+    cat "$stripped"
+  } > "$output"
+
+  if [[ "${rc_file##*/}" == *zsh* ]] && command -v zsh >/dev/null 2>&1 && ! zsh -n "$output"; then
+    rm -f "$stripped" "$output"
+    avt_err "La configuración generada de ${rc_file} no pasó la validación de sintaxis de Zsh."
+    return 1
+  fi
+  if [[ "${rc_file##*/}" == *bash* ]] && command -v bash >/dev/null 2>&1 && ! bash -n "$output"; then
+    rm -f "$stripped" "$output"
+    avt_err "La configuración generada de ${rc_file} no pasó la validación de sintaxis de Bash."
+    return 1
+  fi
+
+  if [[ -f "$rc_file" ]] && cmp -s "$output" "$rc_file"; then
+    rm -f "$stripped" "$output"
+    return 0
+  fi
+
+  if [[ -f "$rc_file" ]]; then
+    backup_dir="${AVT_CONFIG_DIR}/backups"
+    mkdir -p "$backup_dir"
+    backup_file="$(umask 077 && mktemp "${backup_dir}/${rc_file##*/}.XXXXXX")"
+    cp -p "$rc_file" "$backup_file"
+    chmod "$(stat -c '%a' "$rc_file")" "$output"
+  else
+    chmod 600 "$output"
+  fi
+  mv "$output" "$rc_file"
+  rm -f "$stripped"
+}
+
+avt_shell_legacy_banner_lines() {
+  local rc_file="$1"
+  [[ -f "$rc_file" ]] || return 0
+  awk '/^[[:space:]]*#/ { next } /core-termux/ && /banner/ { print NR ":" $0 }' "$rc_file"
+}
+
+avt_shell_disable_legacy_banner() {
+  local rc_file="$1"
+  local lines backup_dir backup_file tmp
+
+  if [[ ! -f "$rc_file" ]]; then
+    avt_info "No existe ${rc_file}; nada que cambiar."
+    return 0
+  fi
+  if [[ -L "$rc_file" ]]; then
+    avt_err "${rc_file} es un enlace simbólico; no se modificó."
+    return 1
+  fi
+  lines="$(avt_shell_legacy_banner_lines "$rc_file")"
+  if [[ -z "$lines" ]]; then
+    avt_info "No se detectó banner legado de Core-Termux en ${rc_file}."
+    return 0
+  fi
+
+  backup_dir="${AVT_CONFIG_DIR}/backups"
+  mkdir -p "$backup_dir"
+  backup_file="$(umask 077 && mktemp "${backup_dir}/legacy-banner.XXXXXX")"
+  cp -p "$rc_file" "$backup_file"
+  tmp="$(mktemp "${rc_file}.avt.XXXXXX")"
+  awk '
+    /^[[:space:]]*#/ { print; next }
+    /core-termux/ && /banner/ { print "# [avt legacy-disabled] " $0; next }
+    { print }
+  ' "$rc_file" > "$tmp"
+  if [[ "${rc_file##*/}" == *zsh* ]] && command -v zsh >/dev/null 2>&1 && ! zsh -n "$tmp"; then
+    rm -f "$tmp"
+    avt_err "La modificación de ${rc_file} no pasó la validación de sintaxis de Zsh."
+    return 1
+  fi
+  if [[ "${rc_file##*/}" == *bash* ]] && command -v bash >/dev/null 2>&1 && ! bash -n "$tmp"; then
+    rm -f "$tmp"
+    avt_err "La modificación de ${rc_file} no pasó la validación de sintaxis de Bash."
+    return 1
+  fi
+  chmod "$(stat -c '%a' "$rc_file")" "$tmp"
+  mv "$tmp" "$rc_file"
+  avt_ok "Banner legado de Core-Termux comentado en ${rc_file} (copia: ${backup_file})."
+}
+
+avt_shell_maybe_disable_legacy_banner() {
+  local rc_file="$1"
+  local lines line
+
+  lines="$(avt_shell_legacy_banner_lines "$rc_file")"
+  [[ -n "$lines" ]] || return 0
+  avt_warn "Se detectó un banner legado de Core-Termux en ${rc_file}:"
+  while IFS= read -r line; do
+    printf '  %s\n' "$line"
+  done <<< "$lines"
+
+  if avt_has_tty; then
+    if AVT_ASSUME_YES="${AVT_ASSUME_YES:-false}" avt_confirm "¿Comentar el banner legado de Core-Termux en ${rc_file}? Se guardará copia."; then
+      avt_shell_disable_legacy_banner "$rc_file"
+    else
+      avt_info "Se conservó el banner legado. Puedes comentarlo con: avt shell legacy disable"
+    fi
+  else
+    avt_info "Puedes comentarlo con: avt shell legacy disable"
+  fi
+}
+
+avt_shell_banner_status() {
+  local active_rc rc_file state legacy lines
+  active_rc="$(avt_shell_rc)"
+  avt_info "Shell activo: ${SHELL:-no detectado} · rc activo: ${active_rc}"
+  avt_info "Banner del dashboard: disponible siempre al ejecutar avt"
+
+  for rc_file in "${HOME}/.zshrc" "${HOME}/.bashrc"; do
+    state="$(avt_shell_banner_rc_state "$rc_file")"
+    lines="$(avt_shell_legacy_banner_lines "$rc_file")"
+    if [[ "$rc_file" != "$active_rc" && "$state" == "missing" ]]; then
+      if [[ -n "$lines" ]]; then
+        while IFS= read -r legacy; do
+          avt_warn "Banner legado de Core-Termux en ${rc_file}: ${legacy}"
+        done <<< "$lines"
+      fi
+      continue
+    fi
+    case "$state" in
+      active)   avt_ok "Banner de shell activo en ${rc_file}" ;;
+      outdated) avt_warn "Banner de shell desactualizado en ${rc_file}; ejecuta: avt shell setup o avt shell banner install" ;;
+      missing)  avt_warn "Banner de shell no instalado en ${rc_file}; ejecuta: avt shell setup o avt shell banner install" ;;
+    esac
+    if [[ -n "$lines" ]]; then
+      while IFS= read -r legacy; do
+        avt_warn "Banner legado de Core-Termux en ${rc_file}: ${legacy}"
+      done <<< "$lines"
+    fi
+  done
+}
+
+avt_shell_banner_install() {
+  local target_kind="${1:-auto}"
+  local active_rc rc_file snapshot_id=""
+  shift || true
+  if (( $# > 0 )); then
+    avt_err "Uso: avt shell banner install [auto|bash|zsh]"
+    return 2
+  fi
+
+  if [[ "$target_kind" == "auto" ]]; then
+    active_rc="$(avt_shell_rc)"
+    case "${active_rc##*/}" in
+      .zshrc) target_kind="zsh" ;;
+      *)      target_kind="bash" ;;
+    esac
+  fi
+  case "$target_kind" in
+    bash) rc_file="${HOME}/.bashrc" ;;
+    zsh)  rc_file="${HOME}/.zshrc" ;;
+    *)    avt_err "Shell no válida: ${target_kind}. Usa: auto | bash | zsh"; return 2 ;;
+  esac
+
+  if declare -F avt_snapshot_auto >/dev/null 2>&1; then
+    snapshot_id="$(avt_snapshot_auto "shell:banner")"
+  fi
+  avt_shell_install_banner_file || return 1
+  if declare -F avt_shell_maybe_disable_legacy_banner >/dev/null 2>&1; then
+    avt_shell_maybe_disable_legacy_banner "$rc_file"
+  fi
+  avt_shell_apply_banner_rc "$rc_file" "${AVT_CONFIG_DIR}/banner.zsh" || return 1
+  if declare -F avt_history_add >/dev/null 2>&1; then
+    avt_history_add "shell:banner" ok "banner en ${rc_file}" "${snapshot_id:-}"
+  fi
+  avt_ok "Banner Avant instalado o actualizado en ${rc_file}."
+  avt_ui_hint "Abre una nueva terminal o ejecuta: source ${rc_file}"
+}
+
+avt_shell_sync_banner_after_update() {
+  local template="${AVT_ROOT}/core/banner.zsh"
+  local dest="${AVT_CONFIG_DIR}/banner.zsh"
+
+  [[ -f "$template" ]] || return 1
+  if [[ ! -f "$dest" ]] && ! avt_shell_banner_in_use; then
+    return 1
+  fi
+  if [[ -f "$dest" ]] && cmp -s "$template" "$dest"; then
+    return 1
+  fi
+  avt_shell_install_banner_file || return 1
+  return 0
+}
+
 avt_shell_validate_rc() {
   local rc_file="$1"
 
@@ -224,9 +517,15 @@ avt_shell_setup() {
   local omz_dir="${AVT_ZSH_DIR:-${HOME}/.oh-my-zsh}"
   local theme_dir="${omz_dir}/custom/themes/powerlevel10k"
   local banner_file="${AVT_CONFIG_DIR}/banner.zsh"
-  local snapshot_id=""
+  local active_rc snapshot_id=""
   if declare -F avt_snapshot_auto >/dev/null 2>&1; then
     snapshot_id="$(avt_snapshot_auto "shell:setup")"
+  fi
+
+  active_rc="$(avt_shell_rc)"
+  avt_shell_maybe_disable_legacy_banner "${HOME}/.zshrc"
+  if [[ "${active_rc##*/}" == ".bashrc" ]]; then
+    avt_shell_maybe_disable_legacy_banner "$active_rc"
   fi
 
   if [[ -e "$omz_dir" ]]; then
@@ -257,18 +556,14 @@ avt_shell_setup() {
   fi
 
   mkdir -p "$AVT_CONFIG_DIR"
-  if [[ -e "$banner_file" && ! -f "$banner_file" ]]; then
-    avt_err "${banner_file} existe pero no es un archivo regular."
-    return 1
-  fi
-  if [[ ! -f "$banner_file" ]]; then
-    cp "${AVT_ROOT}/core/banner.zsh" "$banner_file"
-    chmod 600 "$banner_file"
-  fi
+  avt_shell_install_banner_file || return 1
 
-  avt_shell_apply_zshrc "${HOME}/.zshrc" "$omz_dir" "$banner_file"
+  avt_shell_apply_zshrc "${HOME}/.zshrc" "$omz_dir" "$banner_file" || return 1
+  if [[ "${active_rc##*/}" == ".bashrc" ]]; then
+    avt_shell_apply_banner_rc "$active_rc" "$banner_file" || return 1
+  fi
   if [[ "${SHELL##*/}" != "zsh" ]]; then
-    avt_warn "Tu shell predeterminada no es Zsh. Abre una sesión Zsh para usar el prompt."
+    avt_warn "Tu shell predeterminada no es Zsh. El banner se aplicó en ${active_rc}; abre una sesión Zsh para el prompt completo."
   fi
   if [[ ! -f "${HOME}/.p10k.zsh" ]]; then
     avt_info "Tras aplicar una Nerd Font, ejecuta 'p10k configure' para crear ~/.p10k.zsh."
@@ -283,6 +578,7 @@ avt_shell_status() {
   local theme_dir="${omz_dir}/custom/themes/powerlevel10k"
   local theme="no configurado"
 
+  avt_shell_banner_status
   if command -v zsh >/dev/null 2>&1; then avt_ok "zsh disponible"; else avt_warn "zsh no instalado (usa: avt install shell)"; fi
   if [[ -f "${omz_dir}/oh-my-zsh.sh" ]]; then avt_ok "Oh My Zsh disponible"; else avt_warn "Oh My Zsh no instalado"; fi
   if [[ -f "${theme_dir}/powerlevel10k.zsh-theme" ]]; then avt_ok "Powerlevel10k disponible"; else avt_warn "Powerlevel10k no instalado"; fi

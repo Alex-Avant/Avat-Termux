@@ -55,7 +55,13 @@ _avt_complete() {
       ;;
     shell)
       if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W "setup status restore font" -- "$cur") )
+        COMPREPLY=( $(compgen -W "setup status restore banner legacy font" -- "$cur") )
+      elif [[ "${COMP_WORDS[2]}" == "banner" ]] && (( COMP_CWORD == 3 )); then
+        COMPREPLY=( $(compgen -W "install status" -- "$cur") )
+      elif [[ "${COMP_WORDS[2]}" == "banner" && "${COMP_WORDS[3]}" == "install" ]] && (( COMP_CWORD == 4 )); then
+        COMPREPLY=( $(compgen -W "auto bash zsh" -- "$cur") )
+      elif [[ "${COMP_WORDS[2]}" == "legacy" ]] && (( COMP_CWORD == 3 )); then
+        COMPREPLY=( $(compgen -W "disable" -- "$cur") )
       fi
       ;;
     help)

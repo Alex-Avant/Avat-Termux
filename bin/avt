@@ -866,11 +866,30 @@ cmd_shell() {
 
   case "$action" in
     --help|-h)
-      printf 'Uso: avt shell [setup|status|restore|font install [archivo.ttf]|font set <archivo.ttf>|font restore]\n'
+      printf 'Uso: avt shell [setup|status|restore|banner install [auto|bash|zsh]|banner status|legacy disable|font install [archivo.ttf]|font set <archivo.ttf>|font restore]\n'
       return 0 ;;
     setup)   (($# == 0)) || { avt_err "Uso: avt shell setup"; return 2; }; avt_shell_setup ;;
     status)  (($# == 0)) || { avt_err "Uso: avt shell status"; return 2; }; avt_shell_status ;;
     restore) (($# == 0)) || { avt_err "Uso: avt shell restore"; return 2; }; avt_shell_restore ;;
+    banner)
+      local banner_action="${1:-status}"
+      shift || true
+      case "$banner_action" in
+        install|sync) avt_shell_banner_install "$@" ;;
+        status)       (($# == 0)) || { avt_err "Uso: avt shell banner status"; return 2; }; avt_shell_banner_status ;;
+        *) avt_err "Uso: avt shell banner [install [auto|bash|zsh]|status]"; return 2 ;;
+      esac
+      ;;
+    legacy)
+      local legacy_action="${1:-}"
+      shift || true
+      case "$legacy_action" in
+        disable)
+          (($# == 1)) || { avt_err "Uso: avt shell legacy disable <archivo-rc>"; return 2; }
+          avt_shell_disable_legacy_banner "$1" ;;
+        *) avt_err "Uso: avt shell legacy disable <archivo-rc>"; return 2 ;;
+      esac
+      ;;
     font)
       local font_action="${1:-}"
       shift || true
@@ -882,7 +901,7 @@ cmd_shell() {
       esac
       ;;
     *)
-      avt_err "Uso: avt shell [status|setup|restore|font install|font set <archivo.ttf>|font restore]"
+      avt_err "Uso: avt shell [status|setup|restore|banner install [auto|bash|zsh]|banner status|legacy disable <rc>|font install|font set <archivo.ttf>|font restore]"
       return 2
       ;;
   esac
@@ -911,6 +930,9 @@ cmd_doctor() {
 
   if [[ "$json" == "true" ]]; then
     local arch release ram_mb node_heap base_json optional_json secret_ok=false secret_mode="" snap_count
+    local shell_banner_state legacy_json
+    shell_banner_state="$(avt_shell_banner_snapshot_state)"
+    legacy_json="$(avt_shell_legacy_banner_rcs | jq -R . | jq -s .)"
     arch="$(uname -m)"
     release="${TERMUX_APK_RELEASE:-no detectado}"
     ram_mb="$(awk '/^MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || printf '0')"
@@ -947,6 +969,8 @@ cmd_doctor() {
       --argjson secrets_ok "$secret_ok" \
       --arg secrets_mode "$secret_mode" \
       --argjson snapshots "$snap_count" \
+      --arg shell_banner "$shell_banner_state" \
+      --argjson legacy_banner_rcs "$legacy_json" \
       '{
         version: $version,
         arch: $arch,
@@ -959,7 +983,9 @@ cmd_doctor() {
         base_tools: $base,
         optional_tools: $optional,
         secrets: {configured: $secrets_configured, permissions_ok: $secrets_ok, mode: $secrets_mode},
-        snapshots: $snapshots
+        snapshots: $snapshots,
+        shell_banner: $shell_banner,
+        legacy_banner_rcs: $legacy_banner_rcs
       }'
     return 0
   fi
@@ -1084,49 +1110,49 @@ cmd_help() {
     return 0
   fi
 
-  cat <<EOF
-Avant Termux (avt) v${AVT_VERSION}
+  printf 'Avant Termux (avt) v%s\n\n' "$AVT_VERSION"
+  avt_ui_paint bold "Panel guiado:"; printf '\n'
+  avt_ui_help_entry "avt" "Abre el dashboard guiado (modo por defecto)"
+  avt_ui_help_entry "avt onboarding [--skip]" "Asistente de primera ejecución"
+  avt_ui_help_entry "avt mode [guided|expert]" "Consulta o cambia el modo del panel"
 
-Panel guiado:
-  avt                             Abre el dashboard guiado (modo por defecto)
-  avt onboarding [--skip]         Asistente de primera ejecución
-  avt mode [guided|expert]        Consulta o cambia el modo del panel
+  printf '\n'; avt_ui_paint bold "Proyectos y herramientas:"; printf '\n'
+  avt_ui_help_entry "avt init [nombre] [plantilla]" "Crea proyecto (node-ts | node-api | next-web | py-cli)"
+  avt_ui_help_entry "avt init --agents-only [--force]" "Inyecta AGENTS.md sin perder uno existente"
+  avt_ui_help_entry "avt install [--yes] [--dry-run] GRUPO" "Instala dev, ai, python, shell o terminal"
+  avt_ui_help_entry "avt list [--wide] [--json] [grupo]" "Inventario compacto, extendido o JSON"
+  avt_ui_help_entry "avt status [--json]" "Resumen de salud del entorno"
+  avt_ui_help_entry "avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...]" "Adopta herramientas ya instaladas"
+  avt_ui_help_entry "avt reconcile [--apply] [--yes] [--dry-run] [grupo]" "Revisa o limpia registros obsoletos"
+  avt_ui_help_entry "avt upgrade --system [--yes] [--dry-run]" "Actualiza todos los paquetes de Termux"
+  avt_ui_help_entry "avt upgrade --all [--yes] [--dry-run]" "Actualiza herramientas NPM/OpenCode gestionadas"
+  avt_ui_help_entry "avt upgrade [--yes] [--dry-run] NOMBRE..." "Actualiza herramientas concretas"
+  avt_ui_help_entry "avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...]" "Retira herramientas gestionadas"
 
-Proyectos y herramientas:
-  avt init [nombre] [plantilla]   Crea proyecto (node-ts | node-api | next-web | py-cli)
-  avt init --agents-only [--force] Inyecta AGENTS.md sin perder uno existente
-  avt install [--yes] [--dry-run] GRUPO  Instala dev, ai, python, shell o terminal
-  avt list [--wide] [--json] [grupo]     Inventario compacto, extendido o JSON
-  avt status [--json]             Resumen de salud del entorno
-  avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...] Adopta herramientas ya instaladas
-  avt reconcile [--apply] [--yes] [--dry-run] [grupo] Revisa o limpia registros obsoletos
-  avt upgrade --system [--yes] [--dry-run] Actualiza todos los paquetes de Termux
-  avt upgrade --all [--yes] [--dry-run]    Actualiza herramientas NPM/OpenCode gestionadas
-  avt upgrade [--yes] [--dry-run] NOMBRE... Actualiza herramientas concretas
-  avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...] Retira herramientas gestionadas
+  printf '\n'; avt_ui_paint bold "Time Machine y perfiles:"; printf '\n'
+  avt_ui_help_entry "avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]" "Gestiona snapshots de Time Machine"
+  avt_ui_help_entry "avt rollback [--dry-run] [--packages] [--yes] [ID]" "Restaura configuración/registro"
+  avt_ui_help_entry "avt history [--json] [N]" "Historial de acciones"
+  avt_ui_help_entry "avt logs [N]" "Logs recientes (--path muestra la ruta)"
+  avt_ui_help_entry "avt export [--stdout] [--output ARCHIVO]" "Exporta perfil reproducible sin secretos"
+  avt_ui_help_entry "avt apply [--dry-run] [--yes] [ARCHIVO]" "Aplica perfil con simulación previa"
 
-Time Machine y perfiles:
-  avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]
-  avt rollback [--dry-run] [--packages] [--yes] [ID] Restaura configuración/registro
-  avt history [--json] [N]        Historial de acciones
-  avt logs [N]                    Logs recientes (--path muestra la ruta)
-  avt export [--stdout] [--output ARCHIVO] Exporta perfil reproducible sin secretos
-  avt apply [--dry-run] [--yes] [ARCHIVO]  Aplica perfil con simulación previa
-
-Shell, secretos y diagnóstico:
-  avt shell setup|status|restore   Configura o revisa Zsh sin perder la copia previa
-  avt shell font install           Instala Meslo Nerd Font incluida
-  avt shell font set <archivo.ttf> Instala una fuente propia con respaldo
-  avt shell font restore           Restaura la fuente anterior
-  avt secrets set [NOMBRE]        Guarda una API key (chmod 600)
-  avt secrets list|check|remove NOMBRE  Lista, verifica o elimina claves
-  avt run <herramienta> [args]    Ejecuta con secretos solo en ese proceso hijo
-  avt doctor [--json]             Audita Termux, RAM, glibc y herramientas
-  avt self-check                  Verifica la instalación sin modificar nada
-  avt completions bash|zsh        Genera script de autocompletado
-  avt update                      Actualiza la instalación administrada a un tag estable
-  avt version                     Muestra la versión instalada
-EOF
+  printf '\n'; avt_ui_paint bold "Shell, secretos y diagnóstico:"; printf '\n'
+  avt_ui_help_entry "avt shell setup|status|restore" "Configura o revisa Zsh/banner sin perder la copia previa"
+  avt_ui_help_entry "avt shell banner install [auto|bash|zsh]" "Instala o refresca el banner en bash/zsh"
+  avt_ui_help_entry "avt shell banner status" "Revisa banner, shell activo y rc"
+  avt_ui_help_entry "avt shell legacy disable <rc>" "Comenta el banner legado de Core-Termux con copia"
+  avt_ui_help_entry "avt shell font install" "Instala Meslo Nerd Font incluida"
+  avt_ui_help_entry "avt shell font set <archivo.ttf>" "Instala una fuente propia con respaldo"
+  avt_ui_help_entry "avt shell font restore" "Restaura la fuente anterior"
+  avt_ui_help_entry "avt secrets set [NOMBRE]" "Guarda una API key (chmod 600)"
+  avt_ui_help_entry "avt secrets list|check|remove NOMBRE" "Lista, verifica o elimina claves"
+  avt_ui_help_entry "avt run <herramienta> [args]" "Ejecuta con secretos solo en ese proceso hijo"
+  avt_ui_help_entry "avt doctor [--json]" "Audita Termux, RAM, glibc y herramientas"
+  avt_ui_help_entry "avt self-check" "Verifica la instalación sin modificar nada"
+  avt_ui_help_entry "avt completions bash|zsh" "Genera script de autocompletado"
+  avt_ui_help_entry "avt update" "Actualiza la instalación administrada a un tag estable"
+  avt_ui_help_entry "avt version" "Muestra la versión instalada"
 }
 
 main() {

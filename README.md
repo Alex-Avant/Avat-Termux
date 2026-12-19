@@ -29,7 +29,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v1.0.0"
+export AVT_REF="v1.1.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -79,7 +79,10 @@ avt logs [N]                    Logs recientes (`--path` muestra la ruta)
 avt export [--stdout] [--output ARCHIVO] Exportar perfil reproducible sin secretos
 avt apply [--dry-run] [--yes] [ARCHIVO]  Aplicar perfil con simulación previa
 avt run <herramienta> [args]    Ejecutar con secretos solo en el proceso hijo
-avt shell setup|status|restore   Configurar o revisar Zsh sin perder la copia previa
+avt shell setup|status|restore   Configurar o revisar Zsh/banner sin perder la copia previa
+avt shell banner install [auto|bash|zsh] Instalar o refrescar el banner en bash/zsh
+avt shell banner status          Revisar banner, shell activo y archivo rc
+avt shell legacy disable <rc>    Comentar el banner legado de Core-Termux con copia
 avt shell font install           Instalar Meslo Nerd Font incluida
 avt shell font set <archivo.ttf> Instalar una fuente propia con respaldo
 avt shell font restore           Restaurar la fuente anterior
@@ -105,9 +108,20 @@ instalación no altera archivos de configuración de shell; direnv y Starship
 requieren activación/configuración manual.
 
 El grupo `shell` instala Zsh, Git y completados. Después, `avt shell setup`
-instala Oh My Zsh/Powerlevel10k cuando faltan y configura un banner compacto.
-Antes de editar `~/.zshrc` crea una copia de seguridad; `avt shell restore`
-restaura esa copia. El comando no cambia la shell predeterminada de Termux.
+instala Oh My Zsh/Powerlevel10k cuando faltan, configura un banner compacto y
+refresca siempre la copia gestionada `~/.config/avant/banner.zsh` si el
+framework la actualizó. Antes de editar `~/.zshrc` crea una copia de seguridad;
+`avt shell restore` restaura esa copia. El comando no cambia la shell
+predeterminada de Termux.
+
+Hay dos banners distintos: el del **dashboard** (se genera al ejecutar `avt`) y
+el del **inicio de terminal** (se carga desde `.zshrc` o `.bashrc`). El banner de
+shell es compatible con Bash y Zsh: si tu shell activa es Bash, `avt shell setup`
+lo añade a `~/.bashrc` sin obligarte a cambiar de shell. También puedes usar
+`avt shell banner install [auto|bash|zsh]`, revisar su estado con
+`avt shell banner status` o refrescarlo tras una actualización. Si detecta un
+banner legado de Core-Termux, avisa y ofrece comentarlo con copia de seguridad;
+también puedes ejecutar `avt shell legacy disable ~/.zshrc`.
 
 Powerlevel10k necesita una Nerd Font para mostrar correctamente sus símbolos.
 El proyecto incluye MesloLGS NF Regular (`Apache-2.0`, atribución en
@@ -244,6 +258,11 @@ esté disponible (`pkg install shellcheck`).
   `avt update`.
 - El prompt no muestra los iconos: instala la fuente incluida con
   `avt shell font install`, reinicia Termux y ejecuta `p10k configure`.
+- El banner nuevo solo aparece dentro de `avt` y no al abrir una terminal:
+  ejecuta `avt shell banner status` para ver si falta el bloque en tu rc activo
+  o si la copia está desactualizada; después ejecuta `avt shell setup` o
+  `avt shell banner install`. Si tu terminal usa Bash, el bloque se instala en
+  `~/.bashrc`. Abre una terminal nueva para verlo.
 - Un cambio rompió algo: ejecuta `avt rollback --dry-run`, revisa el diff y
   confirma con `avt rollback --yes`.
 
@@ -261,12 +280,12 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v1.0.0 -m "Avant Termux v1.0.0"
-git push origin v1.0.0
+git tag -a v1.1.0 -m "Avant Termux v1.1.0"
+git push origin v1.1.0
 ```
 
-Después, crea la GitHub Release desde ese tag y añade las notas correspondientes
-de [CHANGELOG.md](CHANGELOG.md).
+Al subir el tag, el workflow de CI ejecuta los checks y publica automáticamente
+la GitHub Release con las notas de [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencia
 

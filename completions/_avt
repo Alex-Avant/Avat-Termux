@@ -74,7 +74,7 @@ _avt() {
           _values 'shell' bash zsh
           ;;
         shell)
-          _values 'acción' setup status restore font
+          _values 'acción' setup status restore banner legacy font
           ;;
         *)
           _files

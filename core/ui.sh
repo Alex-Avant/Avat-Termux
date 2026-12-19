@@ -241,6 +241,37 @@ avt_ui_footer() {
   fi
 }
 
+avt_ui_help_entry() {
+  local usage="$1"
+  local desc="$2"
+  local width max_len line word
+  width="$(avt_ui_width)"
+  if (( width >= 78 )); then
+    if [[ "${AVT_PLAIN:-0}" == "1" || "${AVT_JSON:-0}" == "1" ]]; then
+      printf '  %-34s %s\n' "$usage" "$desc"
+    else
+      printf '  %s %s\n' "$(avt_ui_paint cyan "$(printf '%-34s' "$usage")")" "$desc"
+    fi
+    return 0
+  fi
+  max_len=$(( width - 4 ))
+  (( max_len < 16 )) && max_len=16
+  line=""
+  local -a words=()
+  read -r -a words <<< "$usage — $desc"
+  for word in "${words[@]}"; do
+    if [[ -z "$line" ]]; then
+      line="$word"
+    elif (( ${#line} + 1 + ${#word} <= max_len )); then
+      line+=" $word"
+    else
+      printf '  %s\n' "$line"
+      line="$word"
+    fi
+  done
+  [[ -n "$line" ]] && printf '  %s\n' "$line"
+}
+
 avt_ui_banner() {
   local compact="${1:-false}"
   local width version
@@ -283,8 +314,8 @@ avt_ui_banner() {
     fi
   done
   if [[ -n "$line_color" ]]; then
-    printf '  %sTERMUX%s  %sMobile dev workspace%s  %sv%s%s\n\n' "$bold" "$reset" "$muted" "$reset" "$muted" "$version" "$reset"
+    printf '  %sAVANT TERMUX%s  %sMobile dev workspace%s  %sv%s%s\n\n' "$bold" "$reset" "$muted" "$reset" "$muted" "$version" "$reset"
   else
-    printf '  TERMUX  Mobile dev workspace  v%s\n\n' "$version"
+    printf '  AVANT TERMUX  Mobile dev workspace  v%s\n\n' "$version"
   fi
 }

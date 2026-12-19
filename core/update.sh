@@ -94,8 +94,17 @@ avt_update_self() {
     return 1
   fi
 
+  local banner_updated="false"
+  if declare -F avt_shell_sync_banner_after_update >/dev/null 2>&1; then
+    if avt_shell_sync_banner_after_update; then
+      banner_updated="true"
+    fi
+  fi
   if declare -F avt_history_add >/dev/null 2>&1; then
     avt_history_add "framework:update" ok "${current_tag} -> ${latest_tag}" "${snapshot_id:-}"
   fi
   avt_ok "Framework actualizado a ${latest_tag}. Reinicia la sesión de avt para cargar la nueva versión."
+  if [[ "$banner_updated" == "true" ]]; then
+    avt_info "Banner de shell actualizado; abre una nueva terminal o ejecuta: source $(avt_shell_rc)"
+  fi
 }
