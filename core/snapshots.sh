@@ -122,7 +122,8 @@ avt_snapshot_create() {
   local base id n=1 dir stage final manifest rel target present
   local metadata packages_json
 
-  avt_state_validate || return 1
+  # No exige un registro válido: así un snapshot previo a `avt repair`
+  # conserva también estados corruptos o ausentes.
   mkdir -p "$AVT_SNAPSHOTS_DIR"
   chmod 700 "$AVT_SNAPSHOTS_DIR" 2>/dev/null || true
 

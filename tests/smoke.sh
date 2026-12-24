@@ -39,8 +39,18 @@ if jq -e '.npm_global[]? | select(.name == "opencode-ai")' "${ROOT_DIR}/registry
   fail "OpenCode should not use the unsupported Android npm package"
 fi
 jq -e '.pkg | any(.name == "eza") and any(.name == "starship") and any(.name == "lazygit") and any(.name == "direnv")' "${ROOT_DIR}/registry/terminal.json" >/dev/null || fail "terminal profile is incomplete"
+for blueprint_name in esencial ai-dev python-cli web-mobile; do
+  blueprint_file="${ROOT_DIR}/registry/blueprints/${blueprint_name}.json"
+  [[ -f "$blueprint_file" ]] || fail "missing blueprint: ${blueprint_name}"
+  jq -e '.schema == "avant-profile" and .version == 1 and (.name | type == "string") and (.description | type == "string") and (.groups | type == "object") and (.groups | to_entries | all(.value | ((.pkg // []) | type == "array") and ((.tur_pkg // []) | type == "array") and ((.termux_bin // []) | type == "array") and ((.npm_global // []) | type == "array")))' "$blueprint_file" >/dev/null || fail "invalid blueprint: ${blueprint_file}"
+done
+jq -e '.template == "py-cli" and (.groups.python.pkg | index("uv") != null)' "${ROOT_DIR}/registry/blueprints/python-cli.json" >/dev/null || fail "python-cli blueprint is incomplete"
+jq -e '.template == "node-ts" and (.groups.dev.npm_global | index("pnpm") != null)' "${ROOT_DIR}/registry/blueprints/web-mobile.json" >/dev/null || fail "web-mobile blueprint is incomplete"
+if jq -e '.. | strings | test("secret|token|api_key"; "i")' "${ROOT_DIR}"/registry/blueprints/*.json >/dev/null 2>&1; then
+  fail "blueprints must not contain secrets"
+fi
 grep -Fq 'Tab o Ctrl+Espacio para marcar' "${ROOT_DIR}/bin/avt" || fail "Gum multi-select instructions should match its keys"
-pass "registry JSON, optional profiles, and Ollama exclusion"
+pass "registry JSON, blueprints, optional profiles, and Ollama exclusion"
 
 version="$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is not stable SemVer"
@@ -936,5 +946,196 @@ jq -n --arg hash "$generic_sha" '{termux_bin:[{name:"demo-agent",version:"v1.0.0
   avt_is_managed_wrapper "${AVT_PREFIX}/bin/demo-agent" "demo-agent" || fail "generic wrapper was not recognized"
 ) >/dev/null 2>&1 || fail "generic termux_bin installer fixture failed"
 pass "generic manifest-driven termux_bin installer and wrapper marker"
+
+# --- v1.2.0: catálogo, blueprints, reparación y self-check JSON ---
+nf_installed="eza starship"
+nf_run search --json eza > "${TEMP_DIR}/search-eza.json" || fail "search --json failed"
+jq -e '.items | map(.name) | index("eza") != null' "${TEMP_DIR}/search-eza.json" >/dev/null || fail "search did not find eza"
+jq -e '.items | map(.name) | index("starship") == null' "${TEMP_DIR}/search-eza.json" >/dev/null || fail "search returned unrelated items"
+nf_run search --json --group terminal eza | jq -e '.group == "terminal" and (.items | length >= 1)' >/dev/null || fail "search --group failed"
+search_human="$(nf_run search eza)"
+grep -q 'eza' <<< "$search_human" || fail "human search output omitted eza"
+if nf_run search >/dev/null 2>&1; then
+  fail "search without terms should fail"
+fi
+show_json="$(nf_run show --json eza)"
+jq -e '.name == "eza" and .group == "terminal" and .source == "pkg" and .status_code == "managed" and (.command | length > 0)' <<< "$show_json" >/dev/null || fail "show --json for eza is incomplete"
+show_human="$(nf_run show eza)"
+grep -q 'Comando' <<< "$show_human" || fail "human show output lacks suggested command"
+nf_run show --json opencode | jq -e '.meta.version == "v1.19.6" and .meta.sha256 != ""' >/dev/null || fail "show --json did not include termux_bin metadata"
+if nf_run show nonexistent-tool >/dev/null 2>&1; then
+  fail "show accepted an unknown tool"
+fi
+pass "search and show expose catalog entries with status, metadata and --json"
+
+nf_run blueprint list --json > "${TEMP_DIR}/blueprints.json" || fail "blueprint list --json failed"
+jq -e 'map(.id) | sort == ["ai-dev", "esencial", "python-cli", "web-mobile"]' "${TEMP_DIR}/blueprints.json" >/dev/null || fail "blueprint list returned unexpected ids"
+blueprint_list_human="$(nf_run blueprint list)"
+grep -q 'esencial' <<< "$blueprint_list_human" || fail "human blueprint list omitted esencial"
+nf_run blueprint show --json python-cli | jq -e '.id == "python-cli" and .template == "py-cli" and .schema == "avant-profile"' >/dev/null || fail "blueprint show --json is incomplete"
+blueprint_show_human="$(nf_run blueprint show python-cli)"
+grep -q 'py-cli' <<< "$blueprint_show_human" || fail "human blueprint show omitted template"
+bp_before_hash="$(sha256sum "${nf_cfg}/avant/installed.json" | awk '{print $1}')"
+: > "$nf_pkg_log"
+nf_run blueprint apply python-cli --dry-run >/dev/null || fail "blueprint dry-run failed"
+[[ ! -s "$nf_pkg_log" ]] || fail "blueprint dry-run invoked pkg"
+bp_after_hash="$(sha256sum "${nf_cfg}/avant/installed.json" | awk '{print $1}')"
+[[ "$bp_before_hash" == "$bp_after_hash" ]] || fail "blueprint dry-run modified the registry"
+
+bp_root="${TEMP_DIR}/bp-root"
+mkdir -p "${bp_root}/registry/blueprints"
+cp "${ROOT_DIR}/registry/terminal.json" "${bp_root}/registry/terminal.json"
+cp -r "${ROOT_DIR}/prompts" "${bp_root}/prompts"
+cat > "${bp_root}/registry/blueprints/fixture.json" <<'EOF'
+{"schema":"avant-profile","version":1,"name":"Fixture","description":"fixture de prueba","template":"","settings":{"ui_mode":"guided"},"shell":{"setup":false,"font":false},"groups":{"terminal":{"pkg":["direnv"],"tur_pkg":[],"termux_bin":[],"npm_global":[]}}}
+EOF
+cat > "${bp_root}/registry/blueprints/pyfixture.json" <<'EOF'
+{"schema":"avant-profile","version":1,"name":"PyFixture","description":"fixture con plantilla","template":"py-cli","settings":{},"shell":{"setup":false,"font":false},"groups":{}}
+EOF
+bp_home="${TEMP_DIR}/bp-home"
+bp_cfg="${TEMP_DIR}/bp-config"
+bp_data="${TEMP_DIR}/bp-data"
+bp_state="${TEMP_DIR}/bp-state"
+bp_pkg_log="${TEMP_DIR}/bp-pkg.log"
+bp_npm_log="${TEMP_DIR}/bp-npm.log"
+bp_workspace="${TEMP_DIR}/bp-workspace"
+mkdir -p "$bp_home" "$bp_cfg" "$bp_data" "$bp_state" "$bp_workspace"
+: > "$bp_pkg_log"
+(
+  export HOME="$bp_home" XDG_CONFIG_HOME="$bp_cfg" XDG_DATA_HOME="$bp_data" XDG_STATE_HOME="$bp_state"
+  export PATH="${nf_bin}:${PATH}" SHELL=/bin/bash AVT_DISABLE_GUM=1
+  export AVT_TEST_PKG_LOG="$bp_pkg_log" AVT_TEST_NPM_LOG="$bp_npm_log"
+  export AVT_TEST_INSTALLED_PKGS="" AVT_TEST_INSTALLED_NPM=""
+  source "${ROOT_DIR}/core/runtime.sh"
+  source "${ROOT_DIR}/core/secrets.sh"
+  source "${ROOT_DIR}/core/glibc.sh"
+  source "${ROOT_DIR}/core/init.sh"
+  source "${ROOT_DIR}/core/update.sh"
+  source "${ROOT_DIR}/core/shell.sh"
+  source "${ROOT_DIR}/core/opencode.sh"
+  source "${ROOT_DIR}/core/packages.sh"
+  source "${ROOT_DIR}/core/snapshots.sh"
+  source "${ROOT_DIR}/core/profiles.sh"
+  source "${ROOT_DIR}/core/catalog.sh"
+  source "${ROOT_DIR}/core/blueprints.sh"
+  source "${ROOT_DIR}/core/repair.sh"
+  source "${ROOT_DIR}/core/dashboard.sh"
+  source "${ROOT_DIR}/bin/avt"
+  unset -f pkg
+  AVT_ROOT="$bp_root"
+  cmd_blueprint apply fixture --yes >/dev/null
+) || fail "blueprint apply fixture failed"
+grep -q '^install -y direnv$' "$bp_pkg_log" || fail "blueprint apply did not install direnv"
+jq -e '.packages.pkg.direnv != null' "${bp_cfg}/avant/installed.json" >/dev/null || fail "blueprint apply did not register direnv"
+jq -e '.action == "blueprint:apply" and .status == "ok"' "${bp_state}/avant/history.jsonl" >/dev/null || fail "blueprint apply did not record history"
+
+(
+  cd "$bp_workspace"
+  export HOME="$bp_home" XDG_CONFIG_HOME="$bp_cfg" XDG_DATA_HOME="$bp_data" XDG_STATE_HOME="$bp_state"
+  export PATH="${nf_bin}:${PATH}" SHELL=/bin/bash AVT_DISABLE_GUM=1
+  export AVT_TEST_PKG_LOG="$bp_pkg_log" AVT_TEST_NPM_LOG="$bp_npm_log"
+  export AVT_TEST_INSTALLED_PKGS="" AVT_TEST_INSTALLED_NPM=""
+  source "${ROOT_DIR}/core/runtime.sh"
+  source "${ROOT_DIR}/core/secrets.sh"
+  source "${ROOT_DIR}/core/glibc.sh"
+  source "${ROOT_DIR}/core/init.sh"
+  source "${ROOT_DIR}/core/update.sh"
+  source "${ROOT_DIR}/core/shell.sh"
+  source "${ROOT_DIR}/core/opencode.sh"
+  source "${ROOT_DIR}/core/packages.sh"
+  source "${ROOT_DIR}/core/snapshots.sh"
+  source "${ROOT_DIR}/core/profiles.sh"
+  source "${ROOT_DIR}/core/catalog.sh"
+  source "${ROOT_DIR}/core/blueprints.sh"
+  source "${ROOT_DIR}/core/repair.sh"
+  source "${ROOT_DIR}/core/dashboard.sh"
+  source "${ROOT_DIR}/bin/avt"
+  unset -f pkg
+  AVT_ROOT="$bp_root"
+  avt_has() {
+    case "$1" in
+      python|uv|git) return 0 ;;
+      node|pnpm) return 1 ;;
+      *) command -v "$1" >/dev/null 2>&1 ;;
+    esac
+  }
+  uv() {
+    if [[ "$1" != "sync" ]]; then return 1; fi
+    touch uv.lock
+  }
+  cmd_blueprint apply pyfixture --yes --project blue-app >/dev/null
+) || fail "blueprint apply with template failed"
+[[ -f "${bp_workspace}/blue-app/pyproject.toml" && -f "${bp_workspace}/blue-app/AGENTS.md" ]] || fail "blueprint did not create the template project"
+pass "blueprint list/show/apply, dry-run isolation, fixture install and template project creation"
+
+rp_home="${TEMP_DIR}/rp-home"
+rp_cfg="${TEMP_DIR}/rp-config"
+rp_data="${TEMP_DIR}/rp-data"
+rp_state="${TEMP_DIR}/rp-state"
+rp_prefix="${TEMP_DIR}/rp-prefix"
+mkdir -p "${rp_home}" "${rp_cfg}/avant" "${rp_data}" "${rp_state}" "${rp_prefix}/bin"
+nf_run_rp() {
+  env HOME="$rp_home" XDG_CONFIG_HOME="$rp_cfg" XDG_DATA_HOME="$rp_data" XDG_STATE_HOME="$rp_state" \
+    PREFIX="$rp_prefix" PATH="${nf_bin}:${PATH}" SHELL=/bin/bash AVT_DISABLE_GUM=1 \
+    AVT_TEST_PKG_LOG="$nf_pkg_log" AVT_TEST_NPM_LOG="$nf_npm_log" \
+    AVT_TEST_INSTALLED_PKGS="eza" AVT_TEST_INSTALLED_NPM="" \
+    bash "${ROOT_DIR}/bin/avt" "$@"
+}
+printf 'not-json\n' > "${rp_cfg}/avant/installed.json"
+printf '{bad-json\n' > "${rp_cfg}/avant/config.json"
+printf "export RP_SECRET='value'\n" > "${rp_cfg}/avant/secrets.env"
+chmod 644 "${rp_cfg}/avant/secrets.env"
+printf 'source "/data/data/com.termux/files/home/.local/share/core-termux/core/utils/banner.sh"\n' > "${rp_home}/.zshrc"
+printf 'export FOO=1\n' > "${rp_home}/.bashrc"
+chmod 755 "${rp_cfg}/avant"
+
+repair_dry="$(nf_run_rp repair --dry-run)"
+grep -q 'Registro installed.json corrupto' <<< "$repair_dry" || fail "repair dry-run did not detect corrupt registry"
+grep -q 'config.json corrupto' <<< "$repair_dry" || fail "repair dry-run did not detect corrupt config"
+grep -q 'Banner de shell ausente' <<< "$repair_dry" || fail "repair dry-run did not detect missing banner"
+grep -q 'Banner legado' <<< "$repair_dry" || fail "repair dry-run did not detect legacy banner"
+[[ "$(stat -c '%a' "${rp_cfg}/avant/secrets.env")" == "644" ]] || fail "repair dry-run modified secrets permissions"
+grep -q 'not-json' "${rp_cfg}/avant/installed.json" || fail "repair dry-run modified the corrupt registry"
+nf_run_rp repair --dry-run --json | jq -e '.mode == "dry-run" and (.fixes | length >= 4)' >/dev/null || fail "repair --json dry-run is incomplete"
+
+doctor_fix_dry="$(nf_run_rp doctor --fix --dry-run)"
+grep -q 'Reparación segura (simulación)' <<< "$doctor_fix_dry" || fail "doctor --fix --dry-run did not delegate to repair"
+
+repair_out="$(nf_run_rp repair --yes)"
+grep -q 'Reparación completada' <<< "$repair_out" || fail "repair --yes did not complete"
+[[ "$(stat -c '%a' "${rp_cfg}/avant/secrets.env")" == "600" ]] || fail "repair did not fix secrets permissions"
+[[ "$(stat -c '%a' "${rp_cfg}/avant")" == "700" ]] || fail "repair did not fix config dir permissions"
+jq -e '.version == 2 and (.packages | type == "object")' "${rp_cfg}/avant/installed.json" >/dev/null || fail "repair did not reset the corrupt registry"
+jq -e 'type == "object"' "${rp_cfg}/avant/config.json" >/dev/null || fail "repair did not reset corrupt config.json"
+compgen -G "${rp_cfg}/avant/backups/installed.json.corrupt.*" >/dev/null || fail "repair did not back up corrupt installed.json"
+compgen -G "${rp_cfg}/avant/backups/config.json.corrupt.*" >/dev/null || fail "repair did not back up corrupt config.json"
+grep -q '# >>> avt:shell-banner >>>' "${rp_home}/.bashrc" || fail "repair did not install banner in active rc"
+cmp -s "${rp_cfg}/avant/banner.zsh" "${ROOT_DIR}/core/banner.zsh" || fail "repair did not install the current banner template"
+grep -q '^# \[avt legacy-disabled\]' "${rp_home}/.zshrc" || fail "repair did not disable the legacy banner"
+nf_run_rp doctor --json | jq -e '.shell_banner == "active" and (.legacy_banner_rcs | length == 0)' >/dev/null || fail "doctor did not report repaired banner state"
+
+cat > "${rp_prefix}/bin/demo-agent" <<EOF
+#!${BASH_BIN}
+# AVT_OPENCODE_WRAPPER
+exec echo demo
+EOF
+chmod 755 "${rp_prefix}/bin/demo-agent"
+jq '.packages.termux_bin["demo-agent"] = {installed_at:"x",updated_at:"x",source:"termux_bin",version:"v1.0.0",group:"ai",adopted:false}' \
+  "${rp_cfg}/avant/installed.json" > "${rp_cfg}/avant/installed.json.tmp"
+mv "${rp_cfg}/avant/installed.json.tmp" "${rp_cfg}/avant/installed.json"
+chmod 600 "${rp_cfg}/avant/installed.json"
+wrapper_dry="$(nf_run_rp repair --dry-run)"
+grep -q 'Marcador de wrapper inconsistente para demo-agent' <<< "$wrapper_dry" || fail "repair did not detect inconsistent wrapper marker"
+nf_run_rp repair --yes >/dev/null || fail "repair wrapper marker failed"
+grep -Fqx '# AVT_BINARY_WRAPPER: demo-agent' "${rp_prefix}/bin/demo-agent" || fail "repair did not rewrite wrapper marker"
+[[ "$(stat -c '%a' "${rp_prefix}/bin/demo-agent")" == "755" ]] || fail "repair changed wrapper permissions"
+bash -n "${rp_prefix}/bin/demo-agent" || fail "repaired wrapper has invalid bash syntax"
+pass "repair --dry-run/--yes fixes permissions, corrupt state/config, banner, legacy and wrapper markers"
+
+nf_run_profile self-check --json > "${TEMP_DIR}/selfcheck.json" || fail "self-check --json failed"
+jq -e '.version_matches == true and .blueprints.count == 4 and .blueprints.errors == 0 and .shell_banner == "active" and .state.registry_valid == true and .secrets.permissions_ok == true' "${TEMP_DIR}/selfcheck.json" >/dev/null || fail "self-check --json reported unexpected state"
+selfcheck_human="$(nf_run_profile self-check)"
+grep -q 'blueprints JSON válidos' <<< "$selfcheck_human" || fail "human self-check did not validate blueprints"
+pass "self-check --json is structured and read-only"
 
 printf 'All Avant Termux smoke checks passed.\n'

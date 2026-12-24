@@ -258,6 +258,68 @@ avt_guided_profiles() {
   done
 }
 
+avt_guided_search() {
+  local choice query name
+  while true; do
+    choice="$(gum choose \
+      "buscar — Buscar herramientas por texto" \
+      "ver    — Ver ficha de una herramienta" \
+      "list   — Inventario extendido" \
+      "volver — Volver")" || return 0
+    case "$choice" in
+      buscar*)
+        query="$(gum input --placeholder "Texto a buscar (ej: python, git, terminal)" || true)"
+        if [[ -n "$query" ]]; then
+          # shellcheck disable=SC2086 # El usuario introduce términos separados por espacios.
+          cmd_search $query
+        fi ;;
+      ver*)
+        name="$(gum input --placeholder "Nombre exacto de la herramienta (ej: eza)" || true)"
+        if [[ -n "$name" ]]; then
+          cmd_show "$name"
+        fi ;;
+      list*) cmd_list --wide ;;
+      *) return 0 ;;
+    esac
+    gum confirm "¿Volver al catálogo?" || return 0
+  done
+}
+
+avt_guided_blueprints() {
+  local entries choice id
+  entries="$(avt_blueprint_entries_json)"
+  if jq -e 'length == 0' <<< "$entries" >/dev/null; then
+    avt_info "No hay blueprints disponibles."
+    return 0
+  fi
+  choice="$(jq -r '.[] | "\(.id) — \(.name): \(.description)"' <<< "$entries" | gum choose)" || return 0
+  id="${choice%% *}"
+  [[ -n "$id" ]] || return 0
+  cmd_blueprint show "$id"
+  cmd_blueprint apply "$id" --dry-run
+  if gum confirm "¿Aplicar el blueprint ${id}?"; then
+    cmd_blueprint apply "$id" --yes
+  fi
+}
+
+avt_guided_repair() {
+  local choice
+  while true; do
+    choice="$(gum choose \
+      "plan   — Ver qué se puede reparar (simulación)" \
+      "fix    — Aplicar reparaciones seguras" \
+      "doctor — Diagnóstico completo" \
+      "volver — Volver")" || return 0
+    case "$choice" in
+      plan*)   cmd_repair --dry-run ;;
+      fix*)    cmd_repair ;;
+      doctor*) cmd_doctor ;;
+      *)       return 0 ;;
+    esac
+    gum confirm "¿Volver a reparación?" || return 0
+  done
+}
+
 avt_guided_secrets() {
   local choice
   while true; do
@@ -315,6 +377,7 @@ avt_onboarding_run() {
     printf '  Modo experto: cualquier subcomando (avt install dev, avt list) funciona directo.\n'
     printf '  Time Machine: cada cambio crea un snapshot; deshaz con avt rollback.\n'
   fi
+  avt_ui_hint "Entornos recomendados: avt blueprint list · Catálogo: avt search <texto>"
 
   if avt_ui_rich; then
     if gum confirm "¿Quieres preparar tu entorno ahora con el asistente?"; then
@@ -346,13 +409,19 @@ avt_dashboard_run() {
     avt_ui_banner
     gum style --foreground 39 "  Modo: ${mode} · Gestionadas: ${managed_count} · Snapshots: ${snap_count}"
     printf '\n'
+    if [[ "$mode" == "guided" ]] && (( managed_count == 0 )); then
+      avt_ui_hint "Entorno vacío: elige 'blueprints' y aplica 'esencial' para empezar."
+    fi
 
     if [[ "$mode" == "guided" ]]; then
       action="$(gum choose \
         "setup      — Preparar mi entorno (instalar bloques recomendados)" \
+        "blueprints — Aplicar un entorno recomendado (blueprint)" \
         "init       — Crear un proyecto nuevo" \
+        "search     — Explorar herramientas del catálogo" \
         "manage     — Gestionar herramientas instaladas" \
         "health     — Salud y diagnóstico" \
+        "repair     — Reparar entorno (permisos, estado, banner)" \
         "time       — Time Machine: snapshots, rollback e historial" \
         "profiles   — Exportar o aplicar un perfil" \
         "secrets    — API keys y ejecución segura de agentes" \
@@ -360,25 +429,32 @@ avt_dashboard_run() {
         "help       — Ver ayuda y comandos" \
         "salir      — Salir")" || return 0
       case "$action" in
-        setup*)    avt_guided_setup ;;
-        init*)     avt_init_run ;;
-        manage*)   avt_guided_manage ;;
-        health*)   avt_guided_health ;;
-        time*)     avt_guided_time_machine ;;
-        profiles*) avt_guided_profiles ;;
-        secrets*)  avt_guided_secrets ;;
-        expert*)   avt_mode_set expert ;;
-        help*)     cmd_help ;;
-        salir*)    return 0 ;;
+        setup*)      avt_guided_setup ;;
+        blueprints*) avt_guided_blueprints ;;
+        init*)       avt_init_run ;;
+        search*)     avt_guided_search ;;
+        manage*)     avt_guided_manage ;;
+        health*)     avt_guided_health ;;
+        repair*)     avt_guided_repair ;;
+        time*)       avt_guided_time_machine ;;
+        profiles*)   avt_guided_profiles ;;
+        secrets*)    avt_guided_secrets ;;
+        expert*)     avt_mode_set expert ;;
+        help*)       cmd_help ;;
+        salir*)      return 0 ;;
       esac
     else
       action="$(gum choose \
         "install    — Instalar grupo (dev|ai|python|shell|terminal)" \
+        "blueprint  — Listar, mostrar o aplicar un blueprint" \
         "init       — Crear proyecto o inyectar AGENTS.md" \
+        "search     — Buscar en el catálogo (--json, --group)" \
+        "show       — Ficha de una herramienta" \
         "list       — Inventario (--wide, --json)" \
         "status     — Resumen del entorno" \
         "doctor     — Diagnóstico Termux/RAM/glibc" \
-        "self-check — Verificación de solo lectura" \
+        "self-check — Verificación de solo lectura (--json)" \
+        "repair     — Reparar permisos/estado/banner (--dry-run)" \
         "adopt      — Adoptar herramientas detectadas" \
         "reconcile  — Revisar registros obsoletos" \
         "upgrade    — Actualizar Termux o herramientas gestionadas" \
@@ -399,11 +475,26 @@ avt_dashboard_run() {
       case "$action" in
         install*)   printf 'Grupo (dev/ai/python/shell/terminal): '
                     local group; IFS= read -r group; cmd_install "$group" ;;
+        blueprint*) cmd_blueprint list ;;
         init*)      avt_init_run ;;
+        search*)    local query
+                    printf 'Texto a buscar: '
+                    IFS= read -r query
+                    if [[ -n "$query" ]]; then
+                      # shellcheck disable=SC2086
+                      cmd_search $query
+                    fi ;;
+        show*)      local tool
+                    printf 'Herramienta: '
+                    IFS= read -r tool
+                    if [[ -n "$tool" ]]; then
+                      cmd_show "$tool"
+                    fi ;;
         list*)      cmd_list --wide ;;
         status*)    cmd_status ;;
         doctor*)    cmd_doctor ;;
         self-check*) avt_self_check ;;
+        repair*)    cmd_repair --dry-run ;;
         adopt*)     cmd_adopt ;;
         reconcile*) cmd_reconcile ;;
         upgrade*)   cmd_upgrade --system ;;

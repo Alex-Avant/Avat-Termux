@@ -250,7 +250,7 @@ avt_profile_apply() {
     confirmed=$?
     if (( confirmed == 2 )); then return 2; fi
     avt_info "Aplicación cancelada."
-    return 0
+    return 3
   fi
 
   snapshot_id="$(avt_snapshot_auto "apply:$(basename "$file")")"

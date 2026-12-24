@@ -36,8 +36,8 @@ jobs:
       - name: Run ShellCheck
         run: shellcheck -S warning -x install.sh bin/avt core/*.sh tests/smoke.sh
 
-      - name: Validate registry JSON
-        run: jq -e . registry/*.json >/dev/null
+      - name: Validate registry and blueprint JSON
+        run: jq -e . registry/*.json registry/blueprints/*.json >/dev/null
 
       - name: Run smoke tests
         run: bash tests/smoke.sh

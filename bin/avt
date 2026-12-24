@@ -24,6 +24,12 @@ source "${AVT_ROOT}/core/packages.sh"
 source "${AVT_ROOT}/core/snapshots.sh"
 # shellcheck source=core/profiles.sh
 source "${AVT_ROOT}/core/profiles.sh"
+# shellcheck source=core/catalog.sh
+source "${AVT_ROOT}/core/catalog.sh"
+# shellcheck source=core/blueprints.sh
+source "${AVT_ROOT}/core/blueprints.sh"
+# shellcheck source=core/repair.sh
+source "${AVT_ROOT}/core/repair.sh"
 # shellcheck source=core/dashboard.sh
 source "${AVT_ROOT}/core/dashboard.sh"
 
@@ -908,15 +914,25 @@ cmd_shell() {
 }
 
 cmd_doctor() {
-  local json="false" arg
+  local json="false" fix="false" dry_run="false" assume_yes="false" arg
   while (($#)); do
     arg="$1"; shift
     case "$arg" in
       --json) json="true" ;;
-      --help|-h) printf 'Uso: avt doctor [--json]\n'; return 0 ;;
+      --fix) fix="true" ;;
+      --dry-run) dry_run="true" ;;
+      --yes|-y) assume_yes="true" ;;
+      --help|-h)
+        printf 'Uso: avt doctor [--json] [--fix [--dry-run] [--yes]]\n'
+        return 0 ;;
       *) avt_err "Opción desconocida para doctor: ${arg}"; return 2 ;;
     esac
   done
+
+  if [[ "$fix" == "true" ]]; then
+    avt_repair_run "$assume_yes" "$dry_run" "$json"
+    return $?
+  fi
 
   local glibc_mode wrapper_mode="no detectado"
   glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
@@ -1068,7 +1084,12 @@ cmd_apply() {
   if [[ -z "$file" ]]; then
     file="avant.profile.json"
   fi
-  avt_profile_apply "$file" "$assume_yes" "$dry_run"
+  local rc=0
+  avt_profile_apply "$file" "$assume_yes" "$dry_run" || rc=$?
+  if (( rc == 3 )); then
+    return 0
+  fi
+  return "$rc"
 }
 
 cmd_run() {
@@ -1099,6 +1120,11 @@ cmd_help() {
       export) cmd_export --help ;;
       apply) cmd_apply --help ;;
       run) cmd_run --help ;;
+      search) cmd_search --help ;;
+      show) cmd_show --help ;;
+      blueprint|blueprints) cmd_blueprint --help ;;
+      repair) cmd_repair --help ;;
+      onboarding) avt_onboarding_run --help ;;
       mode) cmd_mode --help ;;
       status) cmd_status --help ;;
       doctor) cmd_doctor --help ;;
@@ -1128,8 +1154,13 @@ cmd_help() {
   avt_ui_help_entry "avt upgrade --all [--yes] [--dry-run]" "Actualiza herramientas NPM/OpenCode gestionadas"
   avt_ui_help_entry "avt upgrade [--yes] [--dry-run] NOMBRE..." "Actualiza herramientas concretas"
   avt_ui_help_entry "avt uninstall [--yes] [--dry-run] [grupo] [NOMBRE...]" "Retira herramientas gestionadas"
+  avt_ui_help_entry "avt search [--json] [--group GRUPO] TEXTO..." "Busca herramientas en el catálogo"
+  avt_ui_help_entry "avt show [--json] NOMBRE" "Muestra la ficha de una herramienta"
 
-  printf '\n'; avt_ui_paint bold "Time Machine y perfiles:"; printf '\n'
+  printf '\n'; avt_ui_paint bold "Blueprints, Time Machine y perfiles:"; printf '\n'
+  avt_ui_help_entry "avt blueprint list [--json]" "Lista entornos recomendados"
+  avt_ui_help_entry "avt blueprint show ID [--json]" "Muestra un blueprint"
+  avt_ui_help_entry "avt blueprint apply ID [--dry-run] [--yes] [--project NOMBRE]" "Aplica un blueprint (y crea proyecto si tiene plantilla)"
   avt_ui_help_entry "avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]" "Gestiona snapshots de Time Machine"
   avt_ui_help_entry "avt rollback [--dry-run] [--packages] [--yes] [ID]" "Restaura configuración/registro"
   avt_ui_help_entry "avt history [--json] [N]" "Historial de acciones"
@@ -1148,8 +1179,9 @@ cmd_help() {
   avt_ui_help_entry "avt secrets set [NOMBRE]" "Guarda una API key (chmod 600)"
   avt_ui_help_entry "avt secrets list|check|remove NOMBRE" "Lista, verifica o elimina claves"
   avt_ui_help_entry "avt run <herramienta> [args]" "Ejecuta con secretos solo en ese proceso hijo"
-  avt_ui_help_entry "avt doctor [--json]" "Audita Termux, RAM, glibc y herramientas"
-  avt_ui_help_entry "avt self-check" "Verifica la instalación sin modificar nada"
+  avt_ui_help_entry "avt doctor [--json] [--fix [--dry-run] [--yes]]" "Audita Termux, RAM, glibc y herramientas; --fix repara"
+  avt_ui_help_entry "avt repair [--dry-run] [--yes] [--json]" "Repara permisos, estado y banner de forma segura"
+  avt_ui_help_entry "avt self-check [--json]" "Verifica la instalación sin modificar nada"
   avt_ui_help_entry "avt completions bash|zsh" "Genera script de autocompletado"
   avt_ui_help_entry "avt update" "Actualiza la instalación administrada a un tag estable"
   avt_ui_help_entry "avt version" "Muestra la versión instalada"
@@ -1190,12 +1222,16 @@ main() {
     export)   cmd_export "$@" ;;
     apply)    cmd_apply "$@" ;;
     run)      cmd_run "$@" ;;
+    search)   cmd_search "$@" ;;
+    show)     cmd_show "$@" ;;
+    blueprint|blueprints) cmd_blueprint "$@" ;;
+    repair)   cmd_repair "$@" ;;
     completions) cmd_completions "$@" ;;
     shell)    cmd_shell "$@" ;;
     update)   avt_update_self ;;
     secrets)  cmd_secrets "$@" ;;
     doctor)   cmd_doctor "$@" ;;
-    self-check|selfcheck|check) avt_self_check ;;
+    self-check|selfcheck|check) avt_self_check "$@" ;;
     version|-v|--version) printf 'avt v%s\n' "$AVT_VERSION" ;;
     help|-h|--help) cmd_help "$@" ;;
     *)

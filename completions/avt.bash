@@ -6,7 +6,7 @@ _avt_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-  local commands="init install list status mode onboarding adopt reconcile upgrade uninstall snapshot rollback history logs export apply run completions shell update secrets doctor self-check version help"
+  local commands="init install list status mode onboarding adopt reconcile upgrade uninstall search show blueprint repair snapshot rollback history logs export apply run completions shell update secrets doctor self-check version help"
 
   if (( COMP_CWORD == 1 )); then
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
@@ -19,6 +19,24 @@ _avt_complete() {
       ;;
     upgrade)
       COMPREPLY=( $(compgen -W "--system --all --yes --dry-run" -- "$cur") )
+      ;;
+    search)
+      COMPREPLY=( $(compgen -W "--json --group dev ai python shell terminal" -- "$cur") )
+      ;;
+    show)
+      COMPREPLY=( $(compgen -W "--json" -- "$cur") )
+      ;;
+    blueprint|blueprints)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "list show apply" -- "$cur") )
+      elif [[ "${COMP_WORDS[2]}" == "show" || "${COMP_WORDS[2]}" == "apply" ]] && (( COMP_CWORD == 3 )); then
+        COMPREPLY=( $(compgen -W "esencial ai-dev python-cli web-mobile" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--json --dry-run --yes --project" -- "$cur") )
+      fi
+      ;;
+    repair)
+      COMPREPLY=( $(compgen -W "--dry-run --yes --json" -- "$cur") )
       ;;
     snapshot)
       if (( COMP_CWORD == 2 )); then
@@ -47,7 +65,10 @@ _avt_complete() {
         COMPREPLY=( $(compgen -W "set list check remove" -- "$cur") )
       fi
       ;;
-    doctor|status)
+    doctor)
+      COMPREPLY=( $(compgen -W "--json --fix --dry-run --yes" -- "$cur") )
+      ;;
+    status|self-check)
       COMPREPLY=( $(compgen -W "--json" -- "$cur") )
       ;;
     completions)

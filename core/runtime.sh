@@ -192,12 +192,168 @@ avt_doctor() {
   done < <(avt_shell_legacy_banner_rcs)
 }
 
+avt_self_check_json() {
+  local marker_file="${AVT_CONFIG_DIR}/managed-install"
+  local expected_version="no disponible" root="${AVT_ROOT:-}" tool available
+  local manifest manifest_count manifest_errors
+  local blueprint blueprint_count blueprint_errors
+  local base_json='{}' optional_json='{}' secrets_configured=false secrets_ok=false secrets_mode=""
+  local shell_banner legacy_json glibc_mode wrapper_mode="missing" wrapper
+  local snapshots_count=0 snapshots_ok=false snapshots_latest=""
+  local state_valid=false state_present=false config_valid=false
+  local history_present=false history_ok=false history_mode="log"
+
+  if [[ -n "$root" && -f "${root}/VERSION" ]]; then
+    IFS= read -r expected_version < "${root}/VERSION"
+    expected_version="${expected_version//[[:space:]]/}"
+  fi
+  for tool in git jq curl gum fzf tar sha256sum; do
+    if avt_has "$tool"; then available=true; else available=false; fi
+    base_json="$(jq --arg t "$tool" --argjson a "$available" '.[$t] = $a' <<< "$base_json")"
+  done
+  for tool in node pnpm npm python uv zsh grun proot; do
+    if avt_has "$tool"; then available=true; else available=false; fi
+    optional_json="$(jq --arg t "$tool" --argjson a "$available" '.[$t] = $a' <<< "$optional_json")"
+  done
+
+  manifest_count=0
+  manifest_errors=0
+  for manifest in "${root:-}/"registry/*.json; do
+    [[ -f "$manifest" ]] || continue
+    manifest_count=$((manifest_count + 1))
+    if ! jq -e . "$manifest" >/dev/null 2>&1; then
+      manifest_errors=$((manifest_errors + 1))
+    fi
+  done
+  blueprint_count=0
+  blueprint_errors=0
+  for blueprint in "${root:-}/"registry/blueprints/*.json; do
+    [[ -f "$blueprint" ]] || continue
+    blueprint_count=$((blueprint_count + 1))
+    if ! jq -e . "$blueprint" >/dev/null 2>&1; then
+      blueprint_errors=$((blueprint_errors + 1))
+    fi
+  done
+
+  shell_banner="$(avt_shell_banner_snapshot_state)"
+  legacy_json="$(avt_shell_legacy_banner_rcs | jq -R . | jq -s .)"
+  glibc_mode="$(avt_config_get "glibc_mode" "no configurado")"
+
+  if [[ -f "$AVT_SECRETS_FILE" ]]; then
+    secrets_configured=true
+    secrets_mode="$(stat -c '%a' "$AVT_SECRETS_FILE" 2>/dev/null || printf 'desconocido')"
+    [[ "$secrets_mode" == "600" ]] && secrets_ok=true
+  fi
+
+  wrapper="${AVT_PREFIX}/bin/opencode"
+  if [[ -x "$wrapper" ]]; then
+    if declare -F avt_is_managed_wrapper >/dev/null 2>&1 && avt_is_managed_wrapper "$wrapper" "opencode"; then
+      wrapper_mode="managed"
+    else
+      wrapper_mode="system"
+    fi
+  fi
+
+  if [[ -d "$AVT_SNAPSHOTS_DIR" ]]; then
+    local snapshots_mode
+    snapshots_mode="$(stat -c '%a' "$AVT_SNAPSHOTS_DIR" 2>/dev/null || printf 'desconocido')"
+    case "$snapshots_mode" in
+      700|750|755) snapshots_ok=true ;;
+      *) snapshots_ok=false ;;
+    esac
+    if declare -F avt_snapshot_count >/dev/null 2>&1; then
+      snapshots_count="$(avt_snapshot_count 2>/dev/null || printf '0')"
+    fi
+    if declare -F avt_snapshot_latest >/dev/null 2>&1; then
+      snapshots_latest="$(avt_snapshot_latest 2>/dev/null || true)"
+    fi
+  fi
+
+  if [[ -f "$AVT_STATE_FILE" ]]; then
+    state_present=true
+    if declare -F avt_repair_state_valid_v2 >/dev/null 2>&1 && avt_repair_state_valid_v2 "$AVT_STATE_FILE"; then
+      state_valid=true
+    fi
+  fi
+  if [[ -f "$AVT_CONFIG_FILE" ]] && jq -e 'type == "object"' "$AVT_CONFIG_FILE" >/dev/null 2>&1; then
+    config_valid=true
+  fi
+  if [[ -f "$AVT_HISTORY_FILE" ]]; then
+    history_present=true
+    history_mode="$(stat -c '%a' "$AVT_HISTORY_FILE" 2>/dev/null || printf 'desconocido')"
+    [[ "$history_mode" == "600" ]] && history_ok=true
+  fi
+
+  jq -n \
+    --arg version "${AVT_VERSION:-}" \
+    --arg expected_version "$expected_version" \
+    --arg root "$root" \
+    --argjson managed_install "$([[ -f "$marker_file" ]] && printf true || printf false)" \
+    --argjson base_tools "$base_json" \
+    --argjson optional_tools "$optional_json" \
+    --argjson manifest_count "$manifest_count" \
+    --argjson manifest_errors "$manifest_errors" \
+    --argjson blueprint_count "$blueprint_count" \
+    --argjson blueprint_errors "$blueprint_errors" \
+    --arg shell_banner "$shell_banner" \
+    --argjson legacy_banner_rcs "$legacy_json" \
+    --arg glibc_mode "$glibc_mode" \
+    --arg opencode "$wrapper_mode" \
+    --argjson secrets_configured "$secrets_configured" \
+    --argjson secrets_ok "$secrets_ok" \
+    --arg secrets_mode "$secrets_mode" \
+    --argjson snapshots_count "$snapshots_count" \
+    --argjson snapshots_ok "$snapshots_ok" \
+    --arg snapshots_latest "$snapshots_latest" \
+    --argjson state_present "$state_present" \
+    --argjson state_valid "$state_valid" \
+    --argjson config_valid "$config_valid" \
+    --argjson history_present "$history_present" \
+    --argjson history_ok "$history_ok" \
+    --arg history_mode "$history_mode" \
+    '{
+      version: $version,
+      expected_version: $expected_version,
+      version_matches: ($version == $expected_version),
+      root: $root,
+      managed_install: $managed_install,
+      base_tools: $base_tools,
+      optional_tools: $optional_tools,
+      manifests: {count: $manifest_count, errors: $manifest_errors},
+      blueprints: {count: $blueprint_count, errors: $blueprint_errors},
+      shell_banner: $shell_banner,
+      legacy_banner_rcs: $legacy_banner_rcs,
+      secrets: {configured: $secrets_configured, permissions_ok: $secrets_ok, mode: $secrets_mode},
+      glibc_mode: $glibc_mode,
+      opencode: $opencode,
+      snapshots: {count: $snapshots_count, permissions_ok: $snapshots_ok, latest: $snapshots_latest},
+      state: {registry_present: $state_present, registry_valid: $state_valid, config_valid: $config_valid},
+      history: {present: $history_present, permissions_ok: $history_ok, mode: $history_mode}
+    }'
+}
+
 # --- Verificación local de solo lectura ---
 avt_self_check() {
+  local json="false" arg
+  while (($#)); do
+    arg="$1"; shift
+    case "$arg" in
+      --json) json="true" ;;
+      --help|-h)
+        printf 'Uso: avt self-check [--json]\n'
+        return 0 ;;
+      *) avt_err "Opción desconocida para self-check: ${arg}"; return 2 ;;
+    esac
+  done
+  if [[ "$json" == "true" ]]; then
+    avt_self_check_json
+    return $?
+  fi
+
   local marker_file="${AVT_CONFIG_DIR}/managed-install"
   local expected_version="no disponible"
   local tool manifest manifest_count manifest_errors glibc_mode secrets_mode
-  local omz_dir theme_dir wrapper
+  local omz_dir theme_dir wrapper blueprint blueprint_count blueprint_errors
 
   avt_info "Avant Termux self-check v${AVT_VERSION}"
   printf '  Root         : %s\n' "${AVT_ROOT:-no detectado}"
@@ -249,6 +405,20 @@ avt_self_check() {
       avt_ok "${manifest_count} manifiestos JSON válidos"
     elif (( manifest_count == 0 )); then
       avt_warn "No se encontraron manifiestos JSON"
+    fi
+
+    blueprint_count=0
+    blueprint_errors=0
+    for blueprint in "${AVT_ROOT:-}/"registry/blueprints/*.json; do
+      [[ -f "$blueprint" ]] || continue
+      blueprint_count=$((blueprint_count + 1))
+      if ! jq -e . "$blueprint" >/dev/null 2>&1; then
+        avt_warn "Blueprint inválido: ${blueprint}"
+        blueprint_errors=$((blueprint_errors + 1))
+      fi
+    done
+    if (( blueprint_count > 0 && blueprint_errors == 0 )); then
+      avt_ok "${blueprint_count} blueprints JSON válidos"
     fi
   else
     avt_warn "No se pudieron validar los manifiestos sin jq"

@@ -1,0 +1,17 @@
+{
+  "schema": "avant-profile",
+  "version": 1,
+  "name": "Python CLI",
+  "description": "Python del sistema + uv y proyecto de ejemplo con la plantilla py-cli",
+  "template": "py-cli",
+  "settings": { "ui_mode": "guided" },
+  "shell": { "setup": false, "font": false },
+  "groups": {
+    "python": {
+      "pkg": ["python", "uv"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": []
+    }
+  }
+}

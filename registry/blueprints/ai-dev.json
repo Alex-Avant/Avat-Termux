@@ -1,0 +1,35 @@
+{
+  "schema": "avant-profile",
+  "version": 1,
+  "name": "AI Dev",
+  "description": "Entorno base + Python + agentes de código IA (OpenCode, Gemini CLI y Claude Code)",
+  "template": "",
+  "settings": { "ui_mode": "guided" },
+  "shell": { "setup": true, "font": true },
+  "groups": {
+    "dev": {
+      "pkg": ["zsh", "git", "gh", "neovim", "tmux", "ripgrep", "fd", "fzf", "nodejs-lts", "openssh"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": ["pnpm"]
+    },
+    "shell": {
+      "pkg": ["zsh", "git", "zsh-completions"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": []
+    },
+    "python": {
+      "pkg": ["python", "uv"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": []
+    },
+    "ai": {
+      "pkg": [],
+      "tur_pkg": [],
+      "termux_bin": ["opencode"],
+      "npm_global": ["@google/gemini-cli", "@anthropic-ai/claude-code"]
+    }
+  }
+}

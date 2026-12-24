@@ -29,7 +29,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v1.1.0"
+export AVT_REF="v1.2.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -65,7 +65,12 @@ avt init [nombre] [plantilla]   Crear proyecto (node-ts | node-api | next-web | 
 avt init --agents-only [--force] Añadir AGENTS.md al proyecto actual
 avt install [--yes] [--dry-run] GRUPO  Instalar dev, ai, python, shell o terminal
 avt list [--wide] [--json] [grupo]     Inventario compacto, extendido o JSON
+avt search [--json] [--group GRUPO] TEXTO... Buscar en el catálogo de herramientas
+avt show [--json] NOMBRE        Ficha de una herramienta (fuente, estado, comando)
 avt status [--json]             Resumen de salud del entorno
+avt blueprint list [--json]     Lista entornos recomendados (esencial, ai-dev, python-cli, web-mobile)
+avt blueprint show ID [--json]  Muestra un blueprint y su plan
+avt blueprint apply ID [--dry-run] [--yes] [--project NOMBRE] Aplica un blueprint
 avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...] Adoptar herramientas detectadas
 avt reconcile [--apply] [--yes] [--dry-run] [grupo] Revisar o limpiar registros obsoletos
 avt upgrade --system [--yes] [--dry-run] Actualizar todos los paquetes de Termux
@@ -89,8 +94,9 @@ avt shell font restore           Restaurar la fuente anterior
 avt update                      Actualizar la instalación administrada a un tag estable
 avt secrets set [NOMBRE]        Guardar una API key (chmod 600)
 avt secrets list|check|remove NOMBRE  Listar, verificar o eliminar claves
-avt doctor [--json]             Auditar Termux, RAM, glibc y herramientas
-avt self-check                  Verificar la instalación sin modificar nada
+avt doctor [--json] [--fix [--dry-run] [--yes]] Auditar Termux, RAM, glibc y herramientas
+avt repair [--dry-run] [--yes] [--json] Reparar permisos, estado y banner de forma segura
+avt self-check [--json]         Verificar la instalación sin modificar nada
 avt completions bash|zsh        Generar script de autocompletado
 avt version                     Mostrar la versión
 ```
@@ -181,6 +187,34 @@ wrapper pertenece a Avant.
 Todas las operaciones que modifican el entorno aceptan `--dry-run` para simular
 sin tocar nada.
 
+## Catálogo y blueprints
+
+`avt search <texto>` consulta todos los manifiestos y muestra coincidencias con
+su estado actual (`Avant`, `Externo`, `Falta`, etc.). Admite `--group GRUPO` y
+`--json`. `avt show <nombre>` muestra la ficha de una herramienta: grupo,
+descripción, fuente, estado, versión/SHA-256 si es un binario Termux y comando
+sugerido (`avt adopt`, `avt install`, `avt list --wide`).
+
+Los blueprints son entornos recomendados guardados como perfiles Avant con
+metadatos (`name`, `description`, `template`) en `registry/blueprints/`:
+
+- `esencial`: entorno base de desarrollo + Zsh con banner Avant.
+- `ai-dev`: entorno base + Python + OpenCode, Gemini CLI y Claude Code.
+- `python-cli`: Python + uv y proyecto inicial con la plantilla `py-cli`.
+- `web-mobile`: entorno base Node.js/TypeScript + pnpm y proyecto `node-ts`.
+
+```bash
+avt blueprint list
+avt blueprint show esencial
+avt blueprint apply esencial --dry-run
+avt blueprint apply esencial --yes
+avt blueprint apply python-cli --yes --project mi-cli
+```
+
+`avt blueprint apply` reutiliza el motor de perfiles: muestra qué adoptaría,
+instalaría o ya gestiona, pide confirmación, crea un snapshot previo y, si el
+blueprint tiene plantilla, crea el proyecto al terminar.
+
 ## Time Machine (entorno reversible)
 
 Cada operación que modifica el entorno (`install`, `upgrade`, `uninstall`,
@@ -218,6 +252,29 @@ perfil usando los mismos instaladores verificados y crea snapshots antes de
 cambiar nada. Las herramientas gestionadas que no estén en el perfil se
 conservan. `avt apply` es ideal para migrar de teléfono o compartir una
 configuración reproducible.
+
+## Reparación segura
+
+`avt repair --dry-run` (o `avt doctor --fix --dry-run`) muestra las correcciones
+seguras detectadas sin tocar nada. `avt repair --yes` (o `avt doctor --fix`)
+aplica solo reparaciones seguras y reversibles:
+
+- permisos de `~/.config/avant`, `installed.json`, `config.json`, `secrets.env`,
+  historial, logs y directorio de snapshots;
+- registros de estado ausentes, v1 pendientes de migrar, corruptos o con
+  estructura inválida (se respalda el archivo corrupto en `backups/` antes de
+  reiniciar);
+- `config.json` o líneas corruptas del historial (con copia de seguridad);
+- banner de shell ausente o desactualizado y banners legados de Core-Termux;
+- marcadores inconsistentes en wrappers de binarios Avant.
+
+Cada reparación crea un snapshot previo, queda en `avt history` y nunca borra
+archivos personales ni valores de secretos. Los problemas que requieren
+reinstalar algo (por ejemplo un wrapper ausente) se muestran como avisos con el
+comando recomendado.
+
+`avt self-check` y `avt doctor` son de solo lectura; `avt self-check --json`
+ofrece el mismo diagnóstico en JSON para scripts y CI.
 
 ## Seguridad
 
@@ -280,8 +337,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v1.1.0 -m "Avant Termux v1.1.0"
-git push origin v1.1.0
+git tag -a v1.2.0 -m "Avant Termux v1.2.0"
+git push origin v1.2.0
 ```
 
 Al subir el tag, el workflow de CI ejecuta los checks y publica automáticamente

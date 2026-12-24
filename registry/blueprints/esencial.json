@@ -1,0 +1,23 @@
+{
+  "schema": "avant-profile",
+  "version": 1,
+  "name": "Esencial",
+  "description": "Entorno base de desarrollo, Zsh con banner Avant y utilidades del día a día",
+  "template": "",
+  "settings": { "ui_mode": "guided" },
+  "shell": { "setup": true, "font": false },
+  "groups": {
+    "dev": {
+      "pkg": ["zsh", "git", "gh", "neovim", "tmux", "ripgrep", "fd", "fzf", "nodejs-lts", "openssh"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": ["pnpm"]
+    },
+    "shell": {
+      "pkg": ["zsh", "git", "zsh-completions"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": []
+    }
+  }
+}

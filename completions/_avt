@@ -13,6 +13,10 @@ _avt() {
     'reconcile:Revisa o limpia registros obsoletos'
     'upgrade:Actualiza Termux o herramientas gestionadas'
     'uninstall:Retira herramientas gestionadas'
+    'search:Busca herramientas en el catálogo'
+    'show:Muestra la ficha de una herramienta'
+    'blueprint:Lista, muestra o aplica entornos recomendados'
+    'repair:Repara permisos, estado y banner de forma segura'
     'snapshot:Crea, lista o elimina snapshots'
     'rollback:Restaura configuración y registro desde un snapshot'
     'history:Muestra el historial de acciones'
@@ -46,6 +50,18 @@ _avt() {
         upgrade)
           _values 'opciones' --system --all --yes --dry-run
           ;;
+        search)
+          _values 'opciones' --json --group dev ai python shell terminal
+          ;;
+        show)
+          _values 'opciones' --json
+          ;;
+        blueprint|blueprints)
+          _values 'acción' list show apply
+          ;;
+        repair)
+          _values 'opciones' --dry-run --yes --json
+          ;;
         snapshot)
           _values 'acción' list create show delete
           ;;
@@ -67,7 +83,10 @@ _avt() {
         secrets)
           _values 'acción' set list check remove
           ;;
-        doctor|status)
+        doctor)
+          _values 'opciones' --json --fix --dry-run --yes
+          ;;
+        status|self-check)
           _values 'opciones' --json
           ;;
         completions)

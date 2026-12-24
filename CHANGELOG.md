@@ -5,6 +5,39 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [1.2.0] - 2026-12-24
+
+### Added
+- **Catálogo de herramientas:** `avt search [--json] [--group GRUPO] TEXTO...`
+  busca por nombre, descripción o grupo mostrando estado actual; `avt show
+  NOMBRE [--json]` muestra la ficha de una herramienta con fuente, estado,
+  metadata del manifiesto (versión/SHA-256 en binarios) y comando sugerido.
+- **Blueprints:** entornos recomendados en `registry/blueprints/*.json`
+  (`esencial`, `ai-dev`, `python-cli`, `web-mobile`) con `avt blueprint list`,
+  `show` y `apply [--dry-run] [--yes] [--project NOMBRE]`. Un blueprint es un
+  perfil Avant con metadatos (`name`, `description`, `template`); `apply`
+  reutiliza la simulación previa, snapshot automático y los instaladores
+  verificados, y puede crear el proyecto inicial con la plantilla indicada.
+- **Reparación segura:** `avt repair [--dry-run] [--yes] [--json]` y
+  `avt doctor --fix [--dry-run] [--yes]` corrigen permisos de configuración,
+  secretos, snapshots, logs e historial; inicializan, migran o reinician
+  registros corruptos con copia de seguridad; sincronizan el banner del shell,
+  comentan banners legados de Core-Termux y corrigen marcadores inconsistentes
+  de wrappers Avant. Todo cambio crea snapshot previo y queda en el historial.
+- `avt self-check --json` con resultado estructurado de versión, herramientas
+  base/opcionales, manifiestos, blueprints, banner, secretos, glibc, OpenCode,
+  snapshots, estado e historial.
+- Dashboard guiado y modo experto con accesos a catálogo (`search`/`show`),
+  blueprints y reparación; sugerencia del blueprint `esencial` cuando el entorno
+  aún no tiene herramientas gestionadas.
+
+### Changed
+- `avt self-check` valida también los blueprints JSON.
+- `avt apply` mantiene salida amigable al cancelar (código 0) mientras los
+  llamadores internos distinguen la cancelación para no crear proyectos de un
+  blueprint cancelado.
+- Completions de Bash y Zsh actualizados para los nuevos comandos.
+
 ## [1.1.0] - 2026-12-19
 
 ### Fixed

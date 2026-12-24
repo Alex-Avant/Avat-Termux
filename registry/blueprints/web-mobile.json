@@ -1,0 +1,17 @@
+{
+  "schema": "avant-profile",
+  "version": 1,
+  "name": "Web Móvil",
+  "description": "Entorno base Node.js/TypeScript con pnpm y proyecto inicial node-ts",
+  "template": "node-ts",
+  "settings": { "ui_mode": "guided" },
+  "shell": { "setup": false, "font": false },
+  "groups": {
+    "dev": {
+      "pkg": ["zsh", "git", "gh", "neovim", "tmux", "ripgrep", "fd", "fzf", "nodejs-lts", "openssh"],
+      "tur_pkg": [],
+      "termux_bin": [],
+      "npm_global": ["pnpm"]
+    }
+  }
+}
