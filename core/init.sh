@@ -2,13 +2,10 @@
 set -Eeuo pipefail
 
 # Renderiza prompts/AGENTS.base.md sustituyendo placeholders sin depender de sed
-avt_render_agents_md() {
-  local target_dir="$1"
-  local project_name="$2"
-  local stack_label="$3"
-  local template_file="${4:-${AVT_ROOT}/prompts/AGENTS.base.md}"
-  local output_file="${target_dir}/AGENTS.md"
-
+avt_render_agents_content() {
+  local project_name="$1"
+  local stack_label="$2"
+  local template_file="${3:-${AVT_ROOT}/prompts/AGENTS.base.md}"
   if [[ ! -f "$template_file" ]]; then
     avt_err "No se encontró la plantilla: ${template_file}"
     return 1
@@ -24,7 +21,23 @@ avt_render_agents_md() {
   content="${content//__ARCH__/$arch}"
   content="${content//__NODE_HEAP_MB__/$heap_mb}"
 
-  printf '%s\n' "$content" > "$output_file"
+  printf '%s\n' "$content"
+}
+
+avt_render_agents_md() {
+  local target_dir="$1"
+  local project_name="$2"
+  local stack_label="$3"
+  local template_file="${4:-${AVT_ROOT}/prompts/AGENTS.base.md}"
+  local output_file="${target_dir}/AGENTS.md"
+  local content
+
+  content="$(avt_render_agents_content "$project_name" "$stack_label" "$template_file")" || return 1
+  {
+    printf '%s\n' '# >>> avt:workspace-agents >>>'
+    printf '%s\n' "$content"
+    printf '%s\n' '# <<< avt:workspace-agents <<<'
+  } > "$output_file"
   avt_ok "AGENTS.md inyectado en ${output_file}"
 }
 
@@ -405,6 +418,13 @@ avt_init_run() {
       git init -b main >/dev/null 2>&1
     )
     avt_ok "Repositorio Git inicializado en rama 'main'."
+  fi
+
+  if declare -F avt_workspace_write_manifest >/dev/null 2>&1; then
+    avt_workspace_write_manifest \
+      "$target_dir" \
+      "${AVT_WORKSPACE_BLUEPRINT:-}" \
+      "$template" || return 1
   fi
 
   avt_ok "Proyecto '${project_name}' listo en ${target_dir}"

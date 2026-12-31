@@ -320,6 +320,26 @@ avt_guided_repair() {
   done
 }
 
+avt_guided_workspaces() {
+  local choice
+  while true; do
+    choice="$(gum choose \
+      "list   — Ver workspaces registrados" \
+      "show   — Ver el workspace actual" \
+      "doctor — Diagnosticar el workspace actual" \
+      "sync   — Sincronizar archivos gestionados" \
+      "volver — Volver")" || return 0
+    case "$choice" in
+      list*)   cmd_workspace list ;;
+      show*)   cmd_workspace show ;;
+      doctor*) cmd_workspace doctor ;;
+      sync*)   cmd_workspace sync ;;
+      *)       return 0 ;;
+    esac
+    gum confirm "¿Volver a workspaces?" || return 0
+  done
+}
+
 avt_guided_secrets() {
   local choice
   while true; do
@@ -419,6 +439,7 @@ avt_dashboard_run() {
         "blueprints — Aplicar un entorno recomendado (blueprint)" \
         "init       — Crear un proyecto nuevo" \
         "search     — Explorar herramientas del catálogo" \
+        "workspace  — Revisar proyectos registrados" \
         "manage     — Gestionar herramientas instaladas" \
         "health     — Salud y diagnóstico" \
         "repair     — Reparar entorno (permisos, estado, banner)" \
@@ -433,6 +454,7 @@ avt_dashboard_run() {
         blueprints*) avt_guided_blueprints ;;
         init*)       avt_init_run ;;
         search*)     avt_guided_search ;;
+        workspace*)  avt_guided_workspaces ;;
         manage*)     avt_guided_manage ;;
         health*)     avt_guided_health ;;
         repair*)     avt_guided_repair ;;
@@ -450,6 +472,7 @@ avt_dashboard_run() {
         "init       — Crear proyecto o inyectar AGENTS.md" \
         "search     — Buscar en el catálogo (--json, --group)" \
         "show       — Ficha de una herramienta" \
+        "workspace  — Gestionar workspaces reproducibles" \
         "list       — Inventario (--wide, --json)" \
         "status     — Resumen del entorno" \
         "doctor     — Diagnóstico Termux/RAM/glibc" \
@@ -490,6 +513,7 @@ avt_dashboard_run() {
                     if [[ -n "$tool" ]]; then
                       cmd_show "$tool"
                     fi ;;
+        workspace*) cmd_workspace list ;;
         list*)      cmd_list --wide ;;
         status*)    cmd_status ;;
         doctor*)    cmd_doctor ;;

@@ -216,7 +216,7 @@ cmd_blueprint() {
       fi
 
       if [[ -n "$template" && -n "$project" ]]; then
-        if ! avt_init_run "$project" "$template"; then
+        if ! AVT_WORKSPACE_BLUEPRINT="$id" avt_init_run "$project" "$template"; then
           avt_history_add "blueprint:apply" fail "blueprint=${id}; no se pudo crear el proyecto ${project}" ""
           return 1
         fi

@@ -43,8 +43,28 @@ avt_snapshot_tracked_pairs() {
   printf '%s\t%s\n' "config/font-backup.path" "${AVT_CONFIG_DIR}/font-backup.path"
   printf '%s\t%s\n' "home/.zshrc" "${HOME}/.zshrc"
   printf '%s\t%s\n' "home/.bashrc" "${HOME}/.bashrc"
+  if [[ -n "${AVT_WORKSPACE_ROOT:-}" ]]; then
+    printf '%s\t%s\n' "workspace/project.json" "${AVT_WORKSPACE_ROOT}/.avant/project.json"
+    printf '%s\t%s\n' "workspace/AGENTS.md" "${AVT_WORKSPACE_ROOT}/AGENTS.md"
+  fi
   # La fuente (2.5 MB) no se copia en cada snapshot: se respalda con
   # `avt shell font` y el snapshot conserva el puntero font-backup.path.
+}
+
+avt_snapshot_workspace_root() {
+  local snap_dir="$1"
+  jq -r '.workspace_root // empty' "${snap_dir}/metadata.json" 2>/dev/null || true
+}
+
+avt_snapshot_tracked_pairs_for() {
+  local snap_dir="$1"
+  local workspace_root
+  workspace_root="$(avt_snapshot_workspace_root "$snap_dir")"
+  if [[ -n "$workspace_root" ]]; then
+    AVT_WORKSPACE_ROOT="$workspace_root" avt_snapshot_tracked_pairs
+  else
+    avt_snapshot_tracked_pairs
+  fi
 }
 
 avt_snapshot_state_summary() {
@@ -156,9 +176,10 @@ avt_snapshot_create() {
     --arg kind "$kind" \
     --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg version "${AVT_VERSION:-}" \
+    --arg workspace_root "${AVT_WORKSPACE_ROOT:-}" \
     --argjson files "$(jq -c '.files' <<< "$manifest")" \
     --argjson packages "$packages_json" \
-    '{id:$id,name:$name,kind:$kind,created_at:$ts,avt_version:$version,files:$files,packages:$packages}')"
+    '{id:$id,name:$name,kind:$kind,created_at:$ts,avt_version:$version,workspace_root:$workspace_root,files:$files,packages:$packages}')"
   printf '%s\n' "$metadata" > "${stage}/metadata.json"
   chmod 600 "${stage}/metadata.json"
 
@@ -270,7 +291,7 @@ avt_snapshot_file_diff() {
     elif [[ "$snap_present" == "false" && "$cur_present" == "true" ]]; then
       printf 'remove\t%s\n' "$rel"
     fi
-  done < <(avt_snapshot_tracked_pairs)
+  done < <(avt_snapshot_tracked_pairs_for "$snap_dir")
 }
 
 avt_snapshot_uninstall_tool() {
@@ -621,8 +642,13 @@ cmd_rollback() {
     return 0
   fi
 
-  local safety_id
-  safety_id="$(avt_snapshot_auto "pre-rollback-${ref}" "$ref")"
+  local safety_id workspace_root
+  workspace_root="$(avt_snapshot_workspace_root "$snap_dir")"
+  if [[ -n "$workspace_root" ]]; then
+    safety_id="$(AVT_WORKSPACE_ROOT="$workspace_root" avt_snapshot_auto "pre-rollback-${ref}" "$ref")"
+  else
+    safety_id="$(avt_snapshot_auto "pre-rollback-${ref}" "$ref")"
+  fi
 
   if [[ "$packages" == "true" ]]; then
     local failed=0
@@ -660,7 +686,7 @@ cmd_rollback() {
         rm -f "$target"
       fi
     fi
-  done < <(avt_snapshot_tracked_pairs)
+  done < <(avt_snapshot_tracked_pairs_for "$snap_dir")
 
   local rollback_detail="snapshot=${ref}"
   if [[ "$packages" == "true" ]]; then

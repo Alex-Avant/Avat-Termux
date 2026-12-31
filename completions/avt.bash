@@ -6,7 +6,7 @@ _avt_complete() {
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-  local commands="init install list status mode onboarding adopt reconcile upgrade uninstall search show blueprint repair snapshot rollback history logs export apply run completions shell update secrets doctor self-check version help"
+  local commands="init install list status mode onboarding adopt reconcile upgrade uninstall search show blueprint repair workspace snapshot rollback history logs export apply run completions shell update secrets doctor self-check version help"
 
   if (( COMP_CWORD == 1 )); then
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
@@ -37,6 +37,13 @@ _avt_complete() {
       ;;
     repair)
       COMPREPLY=( $(compgen -W "--dry-run --yes --json" -- "$cur") )
+      ;;
+    workspace)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "init list show doctor sync export" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--json --force --template --blueprint --fix --dry-run --yes --output --stdout" -- "$cur") )
+      fi
       ;;
     snapshot)
       if (( COMP_CWORD == 2 )); then

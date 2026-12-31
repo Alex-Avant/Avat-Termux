@@ -30,6 +30,8 @@ source "${AVT_ROOT}/core/catalog.sh"
 source "${AVT_ROOT}/core/blueprints.sh"
 # shellcheck source=core/repair.sh
 source "${AVT_ROOT}/core/repair.sh"
+# shellcheck source=core/workspaces.sh
+source "${AVT_ROOT}/core/workspaces.sh"
 # shellcheck source=core/dashboard.sh
 source "${AVT_ROOT}/core/dashboard.sh"
 
@@ -1124,6 +1126,7 @@ cmd_help() {
       show) cmd_show --help ;;
       blueprint|blueprints) cmd_blueprint --help ;;
       repair) cmd_repair --help ;;
+      workspace) cmd_workspace --help ;;
       onboarding) avt_onboarding_run --help ;;
       mode) cmd_mode --help ;;
       status) cmd_status --help ;;
@@ -1161,6 +1164,7 @@ cmd_help() {
   avt_ui_help_entry "avt blueprint list [--json]" "Lista entornos recomendados"
   avt_ui_help_entry "avt blueprint show ID [--json]" "Muestra un blueprint"
   avt_ui_help_entry "avt blueprint apply ID [--dry-run] [--yes] [--project NOMBRE]" "Aplica un blueprint (y crea proyecto si tiene plantilla)"
+  avt_ui_help_entry "avt workspace init|list|show|doctor|sync|export" "Registra y mantiene proyectos reproducibles"
   avt_ui_help_entry "avt snapshot [list [--json]|create [NOMBRE]|show [ID]|delete [--yes] ID]" "Gestiona snapshots de Time Machine"
   avt_ui_help_entry "avt rollback [--dry-run] [--packages] [--yes] [ID]" "Restaura configuración/registro"
   avt_ui_help_entry "avt history [--json] [N]" "Historial de acciones"
@@ -1226,6 +1230,7 @@ main() {
     show)     cmd_show "$@" ;;
     blueprint|blueprints) cmd_blueprint "$@" ;;
     repair)   cmd_repair "$@" ;;
+    workspace) cmd_workspace "$@" ;;
     completions) cmd_completions "$@" ;;
     shell)    cmd_shell "$@" ;;
     update)   avt_update_self ;;

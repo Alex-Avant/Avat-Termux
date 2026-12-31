@@ -202,6 +202,7 @@ avt_self_check_json() {
   local snapshots_count=0 snapshots_ok=false snapshots_latest=""
   local state_valid=false state_present=false config_valid=false
   local history_present=false history_ok=false history_mode="log"
+  local workspace_json='{"present":false,"path":"","status":"none","checks":[]}' workspace_root workspace_checks
 
   if [[ -n "$root" && -f "${root}/VERSION" ]]; then
     IFS= read -r expected_version < "${root}/VERSION"
@@ -283,6 +284,15 @@ avt_self_check_json() {
     history_mode="$(stat -c '%a' "$AVT_HISTORY_FILE" 2>/dev/null || printf 'desconocido')"
     [[ "$history_mode" == "600" ]] && history_ok=true
   fi
+  if declare -F avt_workspace_find_root >/dev/null 2>&1 \
+    && workspace_root="$(avt_workspace_find_root "$PWD" true 2>/dev/null || true)" \
+    && [[ -n "$workspace_root" ]]; then
+    workspace_checks="$(avt_workspace_checks_json "$workspace_root")"
+    workspace_json="$(jq -n --arg path "$workspace_root" \
+      --arg status "$(avt_workspace_status_from_checks "$workspace_checks")" \
+      --argjson checks "$workspace_checks" \
+      '{present:true,path:$path,status:$status,checks:$checks}')"
+  fi
 
   jq -n \
     --arg version "${AVT_VERSION:-}" \
@@ -311,6 +321,7 @@ avt_self_check_json() {
     --argjson history_present "$history_present" \
     --argjson history_ok "$history_ok" \
     --arg history_mode "$history_mode" \
+    --argjson workspace "$workspace_json" \
     '{
       version: $version,
       expected_version: $expected_version,
@@ -328,7 +339,8 @@ avt_self_check_json() {
       opencode: $opencode,
       snapshots: {count: $snapshots_count, permissions_ok: $snapshots_ok, latest: $snapshots_latest},
       state: {registry_present: $state_present, registry_valid: $state_valid, config_valid: $config_valid},
-      history: {present: $history_present, permissions_ok: $history_ok, mode: $history_mode}
+       history: {present: $history_present, permissions_ok: $history_ok, mode: $history_mode},
+       workspace: $workspace
     }'
 }
 
@@ -517,6 +529,22 @@ avt_self_check() {
       avt_ok "Historial de acciones con permisos 600"
     else
       avt_warn "El historial de acciones tiene permisos ${history_mode}; se recomienda 600"
+    fi
+  fi
+
+  if declare -F avt_workspace_find_root >/dev/null 2>&1; then
+    local workspace_root workspace_checks workspace_status
+    workspace_root="$(avt_workspace_find_root "$PWD" true 2>/dev/null || true)"
+    if [[ -n "$workspace_root" ]]; then
+      workspace_checks="$(avt_workspace_checks_json "$workspace_root")"
+      workspace_status="$(avt_workspace_status_from_checks "$workspace_checks")"
+      case "$workspace_status" in
+        ok)      avt_ok "Workspace actual saludable" ;;
+        warning) avt_warn "Workspace actual con avisos; ejecuta avt workspace doctor" ;;
+        *)       avt_warn "Workspace actual incompleto; ejecuta avt workspace doctor" ;;
+      esac
+    else
+      avt_info "No hay workspace Avant en el directorio actual"
     fi
   fi
 

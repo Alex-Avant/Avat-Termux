@@ -29,7 +29,7 @@ Para instalar una release fijada, configura el remoto y el tag:
 
 ```bash
 export AVT_REPO_URL="https://github.com/Alex-Avant/Avat-Termux.git"
-export AVT_REF="v1.2.0"
+export AVT_REF="v1.3.0"
 curl -fsSL "https://raw.githubusercontent.com/Alex-Avant/Avat-Termux/${AVT_REF}/install.sh" | bash
 ```
 
@@ -53,7 +53,7 @@ para actualizar una instalación administrada.
 - Salida adaptable al ancho de pantalla, con símbolos y texto (no depende solo
   del color). Respeta `NO_COLOR`; `--plain` / `AVT_PLAIN=1` produce salida plana
   sin estilos y `--json` está disponible en `list`, `status`, `doctor`,
-  `snapshot list` e `history`.
+  `snapshot list`, `history` y los comandos `workspace`.
 
 ## Comandos principales
 
@@ -71,6 +71,7 @@ avt status [--json]             Resumen de salud del entorno
 avt blueprint list [--json]     Lista entornos recomendados (esencial, ai-dev, python-cli, web-mobile)
 avt blueprint show ID [--json]  Muestra un blueprint y su plan
 avt blueprint apply ID [--dry-run] [--yes] [--project NOMBRE] Aplica un blueprint
+avt workspace init|list|show|doctor|sync|export  Gestiona proyectos reproducibles
 avt adopt [--yes] [--dry-run] [grupo] [NOMBRE...] Adoptar herramientas detectadas
 avt reconcile [--apply] [--yes] [--dry-run] [grupo] Revisar o limpiar registros obsoletos
 avt upgrade --system [--yes] [--dry-run] Actualizar todos los paquetes de Termux
@@ -215,10 +216,37 @@ avt blueprint apply python-cli --yes --project mi-cli
 instalaría o ya gestiona, pide confirmación, crea un snapshot previo y, si el
 blueprint tiene plantilla, crea el proyecto al terminar.
 
+## Workspaces reproducibles
+
+Los proyectos creados con `avt init` o `avt blueprint apply --project NOMBRE`
+incluyen `.avant/project.json`, un manifiesto pequeño sin secretos que registra
+el stack, plantilla, blueprint, herramientas requeridas y versión de Avant.
+
+```bash
+avt workspace init --template py-cli
+avt workspace list
+avt workspace show
+avt workspace doctor --json
+avt workspace sync --dry-run
+avt workspace sync --yes
+avt workspace export --stdout
+```
+
+`workspace doctor` comprueba el archivo de proyecto, lockfile, herramientas,
+`AGENTS.md`, `.gitignore` y compatibilidad conocida con Termux. `--fix` solo
+sincroniza archivos gestionados por Avant; no instala dependencias ni crea
+lockfiles automáticamente. `workspace sync` es idempotente y mantiene un bloque
+delimitado en `AGENTS.md`, conservando el contenido personal fuera del bloque.
+
+Cada sincronización crea un snapshot asociado al workspace. El rollback restaura
+el manifiesto y el bloque de `AGENTS.md`, pero nunca toca `node_modules`, `.venv`,
+`.git`, secretos ni archivos personales.
+
 ## Time Machine (entorno reversible)
 
 Cada operación que modifica el entorno (`install`, `upgrade`, `uninstall`,
-`adopt --apply`, `reconcile --apply`, `shell`, `apply` y `update`) crea antes un
+`adopt --apply`, `reconcile --apply`, `shell`, `apply`, `workspace sync` y
+`update`) crea antes un
 snapshot automático ligero en `~/.local/share/avant/snapshots`. Los snapshots
 guardan el registro, la configuración de Avant, los bloques gestionados de
 `.zshrc`/`.bashrc` y los punteros de respaldo de shell/fuente. **Nunca** incluyen
@@ -274,7 +302,8 @@ reinstalar algo (por ejemplo un wrapper ausente) se muestran como avisos con el
 comando recomendado.
 
 `avt self-check` y `avt doctor` son de solo lectura; `avt self-check --json`
-ofrece el mismo diagnóstico en JSON para scripts y CI.
+ofrece el mismo diagnóstico en JSON para scripts y CI, incluyendo el workspace
+actual cuando existe.
 
 ## Seguridad
 
@@ -337,8 +366,8 @@ Para publicar esta versión:
 
 ```bash
 git push origin main
-git tag -a v1.2.0 -m "Avant Termux v1.2.0"
-git push origin v1.2.0
+git tag -a v1.3.0 -m "Avant Termux v1.3.0"
+git push origin v1.3.0
 ```
 
 Al subir el tag, el workflow de CI ejecuta los checks y publica automáticamente

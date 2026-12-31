@@ -5,6 +5,29 @@ All notable changes to Avant Termux are documented here.
 This project uses Semantic Versioning. While the major version is `0`, minor
 releases may include incompatible changes.
 
+## [1.3.0] - 2026-12-31
+
+### Added
+- **Workspaces reproducibles:** `avt workspace init`, `list`, `show`, `doctor`,
+  `sync` y `export` gestionan proyectos Node/pnpm y Python/uv mediante el
+  manifiesto `.avant/project.json`, sin secretos.
+- `avt init` y `avt blueprint apply --project` registran automáticamente el
+  workspace y su stack, plantilla, blueprint y herramientas requeridas.
+- `workspace doctor` ofrece diagnóstico humano y JSON de archivos de proyecto,
+  lockfiles, herramientas, `AGENTS.md`, `.gitignore` y compatibilidad Termux.
+- `workspace sync` es idempotente, admite `--dry-run`, `--yes` y `--json`, y
+  sincroniza únicamente un bloque gestionado de `AGENTS.md`.
+- **Time Machine 2.0 acotada:** los snapshots asociados a un workspace guardan
+  y restauran su manifiesto y `AGENTS.md` sin tocar dependencias, secretos ni
+  archivos personales.
+- Dashboard guiado, completions Bash/Zsh y `self-check --json` integran
+  workspaces.
+
+### Changed
+- Los `AGENTS.md` generados por Avant incluyen delimitadores para permitir
+  sincronización segura sin sobrescribir instrucciones personales.
+- `VERSION` y documentación actualizadas a v1.3.0.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added

@@ -109,6 +109,8 @@ if grep -q 'quoted\|123456' <<< "$selfcheck_output"; then
   fail "self-check leaked a secret value"
 fi
 [[ "$selfcheck_before" == "$selfcheck_after" ]] || fail "self-check modified the secret vault"
+selfcheck_json_no_workspace="$(AVT_DISABLE_GUM=1 bash "${ROOT_DIR}/bin/avt" self-check --json)"
+jq -e '.workspace.present == false and .workspace.path == ""' <<< "$selfcheck_json_no_workspace" >/dev/null || fail "self-check misidentified a workspace outside a project"
 pass "self-check is read-only and never exposes secret values"
 
 state_file="${XDG_CONFIG_HOME}/avant/installed.json"
@@ -358,6 +360,8 @@ grep -q '^package = false$' "${python_project}/pyproject.toml" || fail "py-cli p
 grep -q '^python-downloads = "never"$' "${python_project}/pyproject.toml" || fail "py-cli should prevent managed Python downloads"
 [[ -f "${python_project}/uv.lock" ]] || fail "py-cli did not create its lockfile"
 [[ -f "${python_project}/main.py" && -f "${python_project}/AGENTS.md" ]] || fail "py-cli project files are missing"
+[[ -f "${python_project}/.avant/project.json" ]] || fail "py-cli workspace manifest is missing"
+jq -e '.schema == "avant-workspace" and .stack == "py-cli"' "${python_project}/.avant/project.json" >/dev/null || fail "py-cli workspace manifest is invalid"
 [[ ! -e "${TEMP_DIR}/unexpected-uv-command" ]] || fail "README content was executed during project generation"
 grep -q 'uv run main.py' "${python_project}/README.md" || fail "py-cli README command is missing"
 grep -q 'Python de Termux + uv' "${python_project}/AGENTS.md" || fail "py-cli should use the Python agent instructions"
@@ -838,6 +842,35 @@ if nf_run_profile apply --dry-run "${TEMP_DIR}/bad-profile.json" >/dev/null 2>&1
   fail "invalid profile was accepted"
 fi
 pass "profile export/apply, dry-run simulation, and secrets exclusion"
+
+ws_root="${TEMP_DIR}/workspace-python"
+mkdir -p "$ws_root"
+cat > "${ws_root}/pyproject.toml" <<'EOF'
+[project]
+name = "workspace-python"
+version = "0.1.0"
+EOF
+touch "${ws_root}/uv.lock"
+nf_run_profile workspace init "$ws_root" --template py-cli --json > "${TEMP_DIR}/workspace-init.json" || fail "workspace init failed"
+jq -e --arg path "$ws_root" '.schema == "avant-workspace" and .stack == "py-cli" and .path == $path' \
+  "${TEMP_DIR}/workspace-init.json" >/dev/null || fail "workspace manifest is incomplete"
+nf_run_profile workspace doctor "$ws_root" --json > "${TEMP_DIR}/workspace-doctor.json" || fail "workspace doctor failed"
+jq -e --arg path "$ws_root" '.path == $path and (.checks | map(select(.id == "project-file" and .status == "ok")) | length == 1)' \
+  "${TEMP_DIR}/workspace-doctor.json" >/dev/null || fail "workspace doctor did not validate Python project"
+nf_run_profile workspace sync "$ws_root" --dry-run --json | jq -e '.mode == "dry-run" and (.changes | length >= 1)' \
+  >/dev/null || fail "workspace sync dry-run did not detect missing managed block"
+workspace_sync_json="$(nf_run_profile workspace sync "$ws_root" --yes --json)"
+workspace_snapshot="$(jq -r '.snapshot' <<< "$workspace_sync_json")"
+[[ -n "$workspace_snapshot" && "$workspace_snapshot" != "null" ]] || fail "workspace sync did not create a snapshot"
+grep -q '# >>> avt:workspace-agents >>>' "${ws_root}/AGENTS.md" || fail "workspace sync did not install AGENTS block"
+printf 'workspace mutation\n' >> "${ws_root}/AGENTS.md"
+nf_run_profile rollback --yes "$workspace_snapshot" >/dev/null || fail "workspace rollback failed"
+if [[ -f "${ws_root}/AGENTS.md" ]] && grep -q 'workspace mutation' "${ws_root}/AGENTS.md"; then
+  fail "workspace rollback did not restore AGENTS.md"
+fi
+nf_run_profile workspace export "$ws_root" --stdout | jq -e '.schema == "avant-workspace-export" and .workspace.stack == "py-cli"' \
+  >/dev/null || fail "workspace export was incomplete"
+pass "workspace init/doctor/sync/export and workspace-scoped rollback"
 
 printf 'scoped-secret-value\n' | nf_run_profile secrets set NF_SCOPED_TOKEN >/dev/null
 nf_run_profile secrets check >/dev/null || fail "secrets check failed on valid vault"
